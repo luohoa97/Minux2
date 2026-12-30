@@ -13,6 +13,7 @@ cargo xtask run    # boot in a QEMU window, with the kernel log in your terminal
 cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
+cargo xtask run kde --no-build # starts what the last run made, without building anything
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -44,6 +45,15 @@ To add an option to `cargo xtask`, add a field to the types in `xtask/src/cli.rs
 `verify` also needs [Kani](https://model-checking.github.io/kani/install-guide.html) 0.69. GitHub runs it too, for every pull request and every change to `main` that touches `kcore/`, `elf/` or `abi/`.
 
 The first build downloads a pinned release of the [Limine](https://github.com/limine-bootloader/limine) bootloader and checks its SHA-256. `run`, `build` and `test` do the same with fish 4.10.0, about 3 MB, which takes about a minute to compile the first time, and with [Freedoom](https://freedoom.github.io) 0.13.0, about 24 MB, which has the levels, pictures and sounds for Doom. `run blood` and `test` do so with Blood 0.0.26, a download of about 140 MB. Blood keeps its cache in `~/.cache/blood`.
+
+### Finished builds
+
+KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub does that after each change to `main` that needs it. `cargo xtask` downloads the build that fits your sources exactly, checks its signature with the key in `xtask/prebuilt.pub`, and links the programs with the C library that you have here. That takes a minute or so, and no C++ compiler. A change in the kernel, or in the code of the C library, needs no other build. Neither does something new in the C library's headers, as long as all that was there before stays as it was: then you get the last finished build. If there is none, for example because you changed one of the programs or their headers, or because GitHub is [still working on it](https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml), it says so and compiles here.
+
+- `env MINUX_COMPILE=1 cargo xtask run kde` always compiles here. So does `MINUX_LLVM`, because another compiler makes other programs.
+- The builds are in the release [prebuilt](https://github.com/luohoa97/Minux2/releases/tag/prebuilt), the newest 15 of each. What they were made from is in [prebuilt-sources](https://github.com/luohoa97/Minux2/releases/tag/prebuilt-sources), and each archive names its sources in `SOURCES` and the commit here in `COMMIT`.
+- `xtask/src/prebuilt.rs` says what counts as a source. Whoever makes a build depend on another directory adds it there.
+- Pull requests never make builds. The private key is a secret of the environment `prebuilt`, which only gives it to `main`, and nothing gets compiled where it is.
 
 ## Layout
 
@@ -264,16 +274,18 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## LXQt
 
-`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it builds Qt, which takes about 10 minutes, and then LXQt, which takes a few more. What works on labwc works here too, such as Super+Enter for a terminal.
+`cargo xtask run lxqt` starts LXQt's panel on labwc. The first time, it downloads [finished builds](#finished-builds) of LXQt and of KDE, which has the terminal. If there are none, it builds Qt, which takes about 10 minutes, then LXQt, which takes a few more, and then the terminal with the libraries of KDE that it needs, which can take over half an hour. What works on labwc works here too, such as Super+Enter for a terminal.
 
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
 - The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
-- The launcher starts any number of terminals, each with a shell of its own. The two lines for that in `.needs` files are `terminal` and `shell`: a terminal gets the keys and the text of the shell in it, but none of the shell's rights, and the shell that `SHELL` names gets what the launcher holds, so that it can hand it to the commands you type. When one of the two ends, the other does too.
+- The terminal is KDE's [Konsole](https://konsole.kde.org), in both LXQt and [KDE](#kde), with tabs and split windows. Each tab is a pseudo terminal that Konsole makes itself with `openpty`, and `posix_spawn` starts the shell that `SHELL` names on it, so nothing forks. Its `.needs` file has the line `shell`, so Konsole gets what the launcher holds for shells, and hands it to those in its tabs. That is no more than it could do anyway: whoever is the terminal of a shell can type any command there. When Konsole ends, so does everything that runs in its tabs.
+- A `.needs` file can also have the line `terminal`, as that of Weston's terminal does. Such a program has one shell, which comes from whoever starts it, and it holds none of the shell's rights.
+- Konsole's defaults are in `/etc/xdg/konsolerc` and `/usr/share/konsole/Minux.profile`, and yours in `~/.config/konsolerc` and `~/.local/share/konsole/`. Missing are its SSH manager, its quick commands, and sounds inside the terminal. Other programs can't type into it over the bus, unless you allow that in its settings.
 - A page of the settings is a program of its own, with its own needs. The one that shows them can start them because its `.needs` file has a line `launcher`: it may say the names of programs that have a window, and each gets only what its own needs say.
-- Labwc draws the title bars, also for the terminal and NetSurf. On Weston, those two still draw their own.
+- Labwc draws the title bars, also for NetSurf. On Weston, NetSurf and Weston's terminal draw their own.
 - Notifications show up in a corner of the screen. A program can send some if its `.needs` file has `bus talk org.freedesktop.Notifications`, with the calls that desktops on Linux use. Where they appear and how long they stay is in *Desktop Notifications* in the settings, with a button for an example. A click on one doesn't raise the window it came from.
 - Alt+F2 opens the runner in the middle of the screen. Type a part of a program's name and press Enter, or a calculation such as `6*7`, whose result Enter copies. The key is in labwc's `rc.xml`. The runner starts when you press it and ends when you're done, or, after a calculation, once something else is in the clipboard.
 - Labwc's keys and its menu start programs through the launcher too, so there is no service for a terminal in the list of LXQt.
@@ -284,9 +296,9 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## KDE
 
-`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, and [Dolphin](https://apps.kde.org/dolphin/), the file manager. The first time, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
+`cargo xtask run kde` starts Plasma, KDE's desktop, on labwc: the wallpaper, the panel with its start menu, tray and clock, [Dolphin](https://apps.kde.org/dolphin/), the file manager, and [Konsole](https://konsole.kde.org), the terminal. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads KDE's sources, about 220 MB, and builds them and Qt, which takes an hour or more. After that, only what changed gets built. `cargo xtask test kde` boots it once as a test.
 
-- These are KDE's real programs: Plasma 6.7, Dolphin and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
+- These are KDE's real programs: Plasma 6.7, Dolphin, Konsole and KDE's libraries, with small patches. All that a program would load while it runs, such as Plasma's widgets, is in its one file, because Minux loads no libraries later. So no other widgets can be added.
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Both can use your files: Plasma keeps its settings there and shows what is in `~/Desktop`.
 - Labwc arranges the windows, not KWin, which is KDE's own. So the panel doesn't show open windows yet, and the start menu opens in the middle of the screen.
@@ -295,7 +307,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ## GTK
 
-`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
+`cargo xtask run gtk` starts LXQt with three programs that use GTK 4, also in the panel's menu: GNOME's Text Editor (`gnome-text-editor notes.txt`), and `gtk4-widget-factory` and `adwaita-1-demo`, which show what GTK and libadwaita can do. The first time, it downloads a [finished build](#finished-builds). If there is none, it downloads about 40 MB of source and builds that, which takes about 10 minutes, after Qt and LXQt.
 
 - It's the real GTK, with the real GLib, Pango and Cairo under it. It draws with Cairo, on the CPU, and talks to labwc over Wayland. The icons are GNOME's, from Adwaita.
 - The changes are few: no introspection, static libraries instead of shared ones, no list of mounted disks, and pictures in SVG that GTK draws itself instead of loading librsvg.
@@ -317,7 +329,7 @@ They come with LXQt, in its menu, and all of them are Qt programs:
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
 
 - None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
-- The first build downloads their sources, about 14 MB, checks them, and compiles them in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
+- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -588,10 +600,14 @@ hatpak show thing.hatpak                        # what is in it, without install
 There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
 
 ```sh
-hatpak remote add https://example.com/programs
-hatpak find chess
-hatpak install chess
+hatpak remote add games https://example.com/programs   # you choose the name
+hatpak install games chess                      # or only chess, if no other one has that
+hatpak find chess                               # which ones have it
+hatpak remote list
+hatpak remote remove games                      # once nothing from there is installed
 ```
+
+One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
 
 - In LXQt, a double click on a `.hatpak` does the same. A small window shows the program's icon, who signed it and where it says it's from, and installs it after one more click. It only draws: `hatpak show` reads the file and `hatpak install` does the rest, so both ways check the same things. The window can read that one file of yours, and nothing else.
 - `install` shows which program it is and where it and its updates come from, and asks if you want that. It doesn't ask about permissions. The [permission prompt](#permissions) does that when the program first reaches for something, as for any downloaded program.
@@ -648,7 +664,14 @@ These aren't in any image. They are for a repository of our own, which will be a
 cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
 
-That builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
+To get them in Minux:
+
+```sh
+hatpak remote add hatpak https://luohoa97.github.io/hatpaks
+hatpak install hatpak gottet
+```
+
+`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
 Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
@@ -758,6 +781,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 | `service` | Shows all services and how they are |
 | `pstree` | The services that run, and the programs that you started from this shell |
 | `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. Init refuses for the file service and the disk drivers, because files could get lost, and for the memory service, because every program would end with it |
+| `service stop NAME` | Ends one until you start it again or the computer reboots, and says what else stops because it needs that one. `service stop netcard` cuts the internet, for example. Init refuses for the same services as with `restart`, and if no working shell would be left to start it again. On a desktop, that's so for `net`, `sound`, `compositor`, `gpu` and the keyboard |
+| `service start NAME` | Starts one that is stopped, and then all that waited for it. Terminals that ended with it stay closed |
 | `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
@@ -766,7 +791,7 @@ The drivers of the network card and the sound card can crash or restart alone. T
 
 Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
 
-Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+Restarting services, stopping and starting them, and turning the computer off are three capabilities, and only the user's shells and the launcher that starts them have those. Fish passes one on only to a program whose needs file asks for it with a line `restart`, `stop` or `power`.
 
 A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 

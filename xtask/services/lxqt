@@ -85,6 +85,7 @@ endpoint
 # For the shells in terminals.
 services
 restart
+stop
 power
 directory /usr read
 directory /etc read
