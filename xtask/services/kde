@@ -43,9 +43,6 @@ env XDG_DATA_DIRS /usr/share
 env LANG C.UTF-8
 # It asks for this name, and here it is called after the service.
 env KWIN_FORCE_OWN_QPA 1
-# `startplasma` sets both elsewhere. Without them, KWin's own menus don't have KDE's look.
-env KDE_FULL_SESSION true
-env KDE_SESSION_VERSION 6
 env XCURSOR_THEME breeze_cursors
 env QT_QUICK_BACKEND software
 env QML_IMPORT_PATH /usr/lib/qml
