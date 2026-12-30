@@ -60,6 +60,14 @@ pub fn make() -> Result<PathBuf> {
     fs::copy(self::library()?.join("libc.a"), library.join("libc.a"))?;
     fs::copy(compiler_builtins()?, library.join("libclang_rt.builtins.a"))?;
     fs::write(library.join("minux.ld"), linker_script()?)?;
+    shared_part(&library)?;
+    let settings = sysroot.join("etc");
+    fs::write(
+        settings.join("x86_64-unknown-minux-modules.cfg"),
+        for_modules(&fs::read_to_string(
+            settings.join("x86_64-unknown-minux.cfg"),
+        )?)?,
+    )?;
     for part in PARTS {
         // An archive without files.
         fs::write(library.join(format!("lib{part}.a")), "!<arch>\n")?;
@@ -73,10 +81,47 @@ pub fn make() -> Result<PathBuf> {
     Ok(sysroot)
 }
 
-/// The one of our own programs, and the tables that exceptions in C++ need. Rust programs
-/// here never unwind, so theirs would only take space.
+/// Settings for programs that open shared libraries while they run. Nobody knows yet what those
+/// use, so the program has all of the C++ library, and shows everything to them.
+fn for_modules(settings: &str) -> Result<String> {
+    const PART: &str = "\n-lc++\n";
+    const ALL: &str = "\n-Wl,--export-dynamic\n\
+        -Wl,--whole-archive -lc++ -Wl,--no-whole-archive\n";
+    if !settings.contains(PART) {
+        return Err("the settings don't name the C++ library".into());
+    }
+    Ok(settings.replace(PART, ALL))
+}
+
+/// Makes what each shared library has in it: something with an address of its own, by which
+/// C++ knows them apart.
+fn shared_part(library: &Path) -> Result<()> {
+    let built = root().join("target/libc");
+    let source = built.join("library.c");
+    let object = built.join("library.o");
+    let line = "__attribute__((visibility(\"hidden\"))) void *__dso_handle = &__dso_handle;\n";
+    fs::write(&source, line)?;
+    check(
+        Command::new(tool("clang"))
+            .args(["--target=x86_64-unknown-linux-musl", "-fPIC", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object),
+    )?;
+    check(
+        Command::new(tool("llvm-ar"))
+            .arg("crs")
+            .arg(library.join("libminux-library.a"))
+            .arg(&object),
+    )
+}
+
+/// The one of our own programs, with the tables that exceptions in C++ need, and those for
+/// shared libraries. Rust programs here never unwind, so theirs would only take space.
 fn linker_script() -> Result<String> {
     const LAST: &str = "        __init_array_end = .;\n    } :rodata\n";
+    const GOT: &str = "*(.got .got.*) ";
+    const TEXT: &str = "*(.text .text.*) } :text\n";
     const LEFT_OUT: &str = "*(.eh_frame*) ";
     const TABLES: &str = "\
     .eh_frame_hdr : { *(.eh_frame_hdr) } :rodata
@@ -87,14 +132,36 @@ fn linker_script() -> Result<String> {
         KEEP(*(.eh_frame))
         __eh_frame_end = .;
     } :rodata
+    /* For the loader of shared libraries, in the C library. */
+    .dynsym : { *(.dynsym) } :rodata
+    .gnu.hash : { *(.gnu.hash) } :rodata
+    .hash : { *(.hash) } :rodata
+    .dynstr : { *(.dynstr) } :rodata
+    .rela.dyn : { *(.rela.dyn) } :rodata
+    .relr.dyn : { *(.relr.dyn) } :rodata
+    .rela.plt : { *(.rela.plt) } :rodata
+    /* The loader writes to these pages, and nobody does later. */
+    . = ALIGN(4K);
+    __relocated_start = .;
+    .dynamic : { *(.dynamic) } :rodata
+    .got : { *(.got .got.*) } :rodata
+    __relocated_end = ALIGN(4K);
     /* Exceptions pass through functions in Rust as if those had nothing to clean up. */
     PROVIDE(rust_eh_personality = 0);
 ";
     let script = fs::read_to_string(root().join("user/user.ld"))?;
-    if !script.contains(LAST) || !script.contains(LEFT_OUT) {
-        return Err("user.ld has no place for the tables of exceptions".into());
+    if [LAST, GOT, TEXT, LEFT_OUT]
+        .iter()
+        .any(|part| !script.contains(part))
+    {
+        return Err("user.ld has no place for the tables of C programs".into());
     }
     Ok(script
+        .replace(GOT, "")
+        .replace(
+            TEXT,
+            &format!("{TEXT}    .plt : {{ *(.plt .plt.*) }} :text\n"),
+        )
         .replace(LAST, &format!("{LAST}{TABLES}"))
         .replace(LEFT_OUT, ""))
 }
@@ -168,6 +235,39 @@ pub fn cxx_test() -> Result<PathBuf> {
             .arg(&program),
     )?;
     Ok(program)
+}
+
+/// Builds the test of shared libraries. Returns where the program is, and the libraries.
+pub fn library_test() -> Result<(PathBuf, [PathBuf; 2])> {
+    let sysroot = make()?;
+    let source = root().join("user/libc/test/libraries");
+    let place = root().join("target/library-test");
+    fs::create_dir_all(&place)?;
+    let build = |file: &str, settings: &str, result: &str, more: &[&str]| {
+        let result = place.join(result);
+        let settings = sysroot.join("etc").join(settings);
+        check(
+            linking(tool("clang++"))?
+                .arg(format!("--config={}", settings.display()))
+                .args(["-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror"])
+                .arg(source.join(file))
+                .arg("-L")
+                .arg(&place)
+                .args(more)
+                .arg("-o")
+                .arg(&result),
+        )?;
+        Result::Ok(result)
+    };
+    let shared = "x86_64-unknown-minux-library.cfg";
+    let name = "-Wl,-soname,libtest-first.so";
+    let first = build("first.cc", shared, "libtest-first.so", &[name])?;
+    let more = ["-Wl,-soname,libtest-second.so", "-ltest-first"];
+    let second = build("second.cc", shared, "libtest-second.so", &more)?;
+    let more = ["-Wl,-Bdynamic", "-ltest-first"];
+    let settings = "x86_64-unknown-minux-modules.cfg";
+    let program = build("main.cc", settings, "library-test", &more)?;
+    Ok((program, [first, second]))
 }
 
 /// Builds a program from this one file, which uses the bus, and returns where it is.
@@ -293,6 +393,8 @@ pub fn library() -> Result<PathBuf> {
     check(
         Command::new(rust_tool("rust-objcopy")?)
             .arg("--weaken")
+            // Rust hides its own version of these, but shared libraries need them too.
+            .args(FOR_COMPILERS.map(|name| format!("--set-symbol-visibility={name}=default")))
             .arg(&object),
     )?;
     if library.exists() {

@@ -65,6 +65,8 @@ pub struct Thread {
     word: Cell<*const u32>,
     /// What it has for each key.
     values: UnsafeCell<Vec<*const c_void>>,
+    /// Its variables of each library that came after it, see [`libraries`](crate::libraries).
+    pub variables: UnsafeCell<Vec<*mut u8>>,
     start: Option<extern "C" fn(*mut c_void) -> *mut c_void>,
     argument: *mut c_void,
     result: Cell<*mut c_void>,
@@ -96,6 +98,7 @@ impl Thread {
             looks: Cell::new(0),
             word: Cell::new(null()),
             values: UnsafeCell::new(Vec::new()),
+            variables: UnsafeCell::new(Vec::new()),
             start: None,
             argument: null_mut(),
             result: Cell::new(null_mut()),
@@ -160,6 +163,16 @@ pub fn current() -> &'static Thread {
         asm!("mov {}, fs:[8]", out(reg) pointer, options(nostack, readonly, preserves_flags));
         &*pointer
     }
+}
+
+/// What `fs` points to. Every thread but the first one has its variables before that.
+pub fn pointer() -> usize {
+    let pointer;
+    // SAFETY: [`tls::fill`] writes this there.
+    unsafe {
+        asm!("mov {}, fs:[0]", out(reg) pointer, options(nostack, readonly, preserves_flags));
+    }
+    pointer
 }
 
 pub fn number() -> usize {
@@ -675,7 +688,12 @@ extern "C" fn pthread_exit(result: *mut c_void) -> ! {
     {
         let _lock = hold();
         // SAFETY: only this thread uses them.
-        drop(core::mem::take(unsafe { &mut *this.values.get() }));
+        unsafe {
+            drop(core::mem::take(&mut *this.values.get()));
+            for block in core::mem::take(&mut *this.variables.get()) {
+                heap::free(block);
+            }
+        }
         this.result.set(result);
         // Nothing after this uses the heap.
         this.cache.empty();

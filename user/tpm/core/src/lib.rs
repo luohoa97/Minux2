@@ -39,9 +39,13 @@ const LOCKOUT_WAIT: u32 = 24 * 60 * 60;
 const PLACES: u32 = 0x01a0_0000;
 const RANDOM_PART: u32 = 0xf_ffff;
 
-/// Who can read and write a secret: only someone with its answer. What this leaves out matters
-/// too: neither the owner nor the firmware can read it, and wrong answers count.
-const ATTRIBUTES: u32 = 1 << 2 | 1 << 18;
+/// Only someone with its answer can read a secret. What this leaves out matters too: neither the
+/// owner nor the firmware can read it, and wrong answers count.
+///
+/// The owner writes it, which works while the chip is locked. With the answer it wouldn't, and one
+/// user's wrong passwords would stop all others from getting a home. It gives nothing away: the
+/// owner can destroy a secret anyway, and one that someone replaced opens nothing.
+const ATTRIBUTES: u32 = 1 << 1 | 1 << 18;
 const SHA256: u16 = 0x000b;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,8 +205,8 @@ fn keep_one(
             Err(Problem::Refused(error::NV_DEFINED)) => continue,
             result => result?,
         }
-        let write = Command::new(code::NV_WRITE).u32(place).u32(place);
-        let write = write.password(&answer[..]).sized(&secret[..]).u16(0);
+        let write = Command::new(code::NV_WRITE).u32(handle::OWNER).u32(place);
+        let write = write.password(&[]).sized(&secret[..]).u16(0);
         if let Err(problem) = run(chip, write) {
             let _ = remove(chip, place);
             return Err(problem);

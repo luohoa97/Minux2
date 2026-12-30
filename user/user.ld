@@ -20,6 +20,10 @@ SECTIONS
         /* What C code wants to run before anything else. `minux-libc` does that. */
         . = ALIGN(8);
         __init_array_start = .;
+        /* These numbers are for compilers and their libraries. Shared libraries come next. */
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.?) SORT_BY_INIT_PRIORITY(.init_array.??)
+            .init_array.100))
+        __init_array_libraries = .;
         KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) .init_array))
         __init_array_end = .;
     } :rodata

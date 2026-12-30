@@ -151,6 +151,10 @@ fn a_restart_does_not_forget_wrong_answers() {
         assert_eq!(wrong_answers(&mut chip), Ok((TRIES, TRIES)));
         chip.restart();
     }
+    // Someone new still gets a secret. Until the lock ends, it stays in there like the others.
+    let new = keep(&mut chip, &secret(3), &secret(4), &mut random).unwrap();
+    assert_eq!(get(&mut chip, new, &secret(3)), Err(Problem::LockedOut));
+    forget(&mut chip, new).unwrap();
     // Nobody can start the count again.
     let reset = Command::new(0x139).u32(handle::LOCKOUT).password(&[]);
     assert!(run(&mut chip, reset).is_err());

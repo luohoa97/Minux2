@@ -335,7 +335,7 @@ The test `fish-gpu` checks what the card draws and what downloads get, `weston-p
 - A program gets the files in its arguments, as always. For others, Open and Save show the [file picker](#the-file-picker), in LXQt and KDE. On Weston and labwc alone there is no bus to ask over, so there those windows find nothing. What you write without a file is kept as a draft.
 - Settings are in `~/.config/glib-2.0/settings/keyfile`, one file for all of these programs. What a program had to say is in `~/.cache/`, in a file with its name.
 - There is no printing, no video, no spell checking and no language but English.
-- Each program has all of GTK in it, because Minux has no shared libraries. That's about 25 MB for each.
+- Each program has all of GTK in it, because it doesn't use [shared libraries](#shared-libraries) yet. That's about 25 MB for each.
 
 ### Everyday programs
 
@@ -605,7 +605,7 @@ If the computer has a TPM 2.0, a new encrypted home needs it. The TPM keeps a ra
 
 - Argon2id makes two halves from the password. One is what the TPM wants to hear before it gives out the secret. The other never leaves the service for accounts, and is mixed with the secret. The result unlocks the home's key.
 - So nobody can guess passwords with only the disk. Someone who breaks into the TPM and has the disk still has to guess, and each guess is as expensive as without a TPM. The secret alone opens nothing.
-- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home. `user` shows whose home needs the TPM, how many wrong passwords it has counted, and when it's locked.
+- The TPM counts wrong passwords, also after a restart or on another system. After 32 it refuses everyone, and forgives one every ten minutes. The recovery key still opens the home then. That comes on top of the waits in the login screen. It never deletes a secret because of wrong passwords, or anyone at the keyboard could destroy a home. `user` shows whose home needs the TPM, how many wrong passwords it has counted, and when it's locked.
 - A new password makes a new secret, and the TPM deletes the old one. It also does that when the user is removed.
 
 **When a home first gets a TPM, `user add` or `user password` shows a recovery key, once.** Write it down on paper. If the TPM breaks, is cleared, or the disk moves to another computer, type it in place of the password, and then set a password again with `user password`. It's as good as the password and the TPM together, so keep it secret. A new password doesn't change it.
@@ -654,7 +654,26 @@ A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goe
 
 GLib and Qt start programs with `posix_spawn`, so most programs that use them need no change. What a program wants to run in the new process before the other program starts, such as GLib's `child_setup`, is left out.
 
-Not there: `fork`, dynamic libraries, `popen`, `wordexp`, and languages other than English in messages. A C++ program needs a C++ library of its own.
+Not there: `fork`, `popen`, `wordexp`, and languages other than English in messages.
+
+### Shared libraries
+
+A library that several programs use, or that a program opens with `dlopen` while it runs, is built with other settings beside the usual ones:
+
+```fish
+set etc (cargo xtask sysroot)/etc
+clang --config=$etc/x86_64-unknown-minux-library.cfg shapes.c -o libshapes.so -Wl,-soname,libshapes.so
+clang --config=$etc/x86_64-unknown-minux.cfg main.c -o main -Wl,-Bdynamic -L. -lshapes
+```
+
+- A program that opens libraries it wasn't linked with takes `x86_64-unknown-minux-modules.cfg` instead. Then it has all of the C and the C++ library in it, because nobody knows yet what those will use.
+- There is no `libc.so` and no separate loader. Each program has the C library in it, as always, and that loads the rest before `main` (`user/libc/src/libraries.rs`). So starting a program needs nothing new from the kernel or from the program that starts it, and there is only one C library in a process.
+- Libraries are in `/usr/lib`, and the program's needs file says `directory /usr/lib read`. One from a hatpak looks in its own `/app/lib` first, and can also load what is in its own home. Nothing else counts: no `LD_LIBRARY_PATH`, no path in the file, and no library from anywhere else, so nobody can slip code into a system program.
+- Code and what gets filled in at the start are read-only once a library runs. C++ exceptions, thread-local variables and classes work across libraries.
+- A library stays until the program ends, also after `dlclose`. Not there: symbol versions, `IFUNC`, and `LD_PRELOAD`.
+- Each program still has its own copy of a library in memory. What boots with the kernel, and all desktops for now, have everything built in. CMake and Meson don't build shared libraries for Minux yet.
+
+`cargo xtask test libraries` builds and runs the two in `user/libc/test/libraries`.
 
 ## Programs in Rust
 

@@ -144,14 +144,17 @@ fn compiler(source: &Path, settings: &Path, file: &Path) -> Command {
     let mut command = Command::new(tool(if is_cpp { "clang++" } else { "clang" }));
     command
         .arg(format!("--config={}", settings.display()))
-        .args(["-O2", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"])
-        .args(["-fvisibility=hidden"]);
+        // Nothing is hidden, because a program's shared libraries use this one too.
+        .args(["-O2", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"]);
     let include = |command: &mut Command, dir: &str| {
         command.arg(format!("-I{}", source.join(dir).display()));
     };
     if file.starts_with(source.join("libunwind")) {
-        // It finds the tables by names from the linker script.
-        command.args(["-D_LIBUNWIND_IS_BAREMETAL", "-D_LIBUNWIND_IS_NATIVE_ONLY"]);
+        // The C library tells it where the program and each shared library have their tables.
+        command.args([
+            "-D_LIBUNWIND_USE_DL_ITERATE_PHDR",
+            "-D_LIBUNWIND_IS_NATIVE_ONLY",
+        ]);
         include(&mut command, "libunwind/include");
         if is_cpp {
             command.args(["-std=c++17", "-fno-exceptions", "-fno-rtti"]);
@@ -161,7 +164,7 @@ fn compiler(source: &Path, settings: &Path, file: &Path) -> Command {
         return command;
     }
     command
-        .args(["-std=c++23", "-fvisibility-inlines-hidden"])
+        .arg("-std=c++23")
         .arg("-D_LIBCPP_BUILDING_LIBRARY")
         // `unistd.h` doesn't promise all timers of POSIX, but this clock is there.
         .arg("-D_LIBCPP_HAS_CLOCK_GETTIME")

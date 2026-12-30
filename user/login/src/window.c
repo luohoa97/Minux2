@@ -187,7 +187,7 @@ enter(void)
 }
 
 /* What to say after a password that didn't count or was wrong. The text is for when
- * there is no wait, or only the TPM knows how long it is. */
+ * there is no wait. If the password still didn't count, the TPM is locked. */
 static const char *
 wait_message(const char *without)
 {
@@ -228,7 +228,7 @@ tick(struct toytimer *timer)
 			start(SHAKES);
 			break;
 		case LOGIN_TOO_OFTEN:
-			screen.message = wait_message("Too many wrong passwords. Try again later");
+			screen.message = wait_message("The TPM is locked. Wait 10 minutes, or type the recovery key");
 			start(WAITS);
 			break;
 		case LOGIN_NEEDS_RECOVERY:

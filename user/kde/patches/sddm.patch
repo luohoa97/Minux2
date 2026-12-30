@@ -578,7 +578,7 @@ index d9a8e68..2c28fb1 100644
 +            else if (wait > 0)
 +                Q_EMIT informationMessage(tr("Too many wrong passwords. Wait %1 seconds.").arg(wait));
 +            else if (*result == EAGAIN)
-+                Q_EMIT informationMessage(tr("Too many wrong passwords. Try again later."));
++                Q_EMIT informationMessage(tr("The TPM is locked after too many wrong passwords. Wait 10 minutes, or type the recovery key."));
 +            else if (*result == ENOKEY)
 +                Q_EMIT informationMessage(tr("The TPM can't open your files. Type the recovery key as the password."));
 +            else if (*result != EACCES)

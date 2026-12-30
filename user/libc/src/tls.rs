@@ -1,7 +1,7 @@
 //! Thread-local variables.
 
 use crate::{
-    heap,
+    heap, libraries,
     threads::{self, Thread},
 };
 use abi::Error;
@@ -21,14 +21,23 @@ unsafe extern "C" {
 /// about the thread is behind the first pointer.
 const CONTROL_BLOCK: usize = 128;
 
-fn alignment() -> usize {
+fn own_alignment() -> usize {
     &raw const __tls_alignment as usize
 }
 
-/// How much the variables take, up to `fs`.
-fn length() -> usize {
+fn alignment() -> usize {
+    own_alignment().max(libraries::alignment())
+}
+
+/// How much the program's own variables take, up to `fs`.
+pub fn own_length() -> usize {
     let length = &raw const __tls_end as usize - &raw const __tls_start as usize;
-    length.next_multiple_of(alignment())
+    length.next_multiple_of(own_alignment())
+}
+
+/// The same with those of libraries.
+fn length() -> usize {
+    own_length().max(libraries::room())
 }
 
 /// How much room [`fill`] needs.
@@ -51,7 +60,8 @@ pub unsafe fn fill(end: usize, thread: *const Thread) -> usize {
     unsafe {
         let first = (pointer - length()) as *mut u8;
         first.write_bytes(0, length() + CONTROL_BLOCK);
-        ptr::copy_nonoverlapping(start, first, data);
+        ptr::copy_nonoverlapping(start, (pointer - own_length()) as *mut u8, data);
+        libraries::fill(pointer);
         (pointer as *mut usize).write(pointer);
         ((pointer + 8) as *mut *const Thread).write(thread);
     }

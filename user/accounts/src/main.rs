@@ -559,10 +559,7 @@ impl Service {
         if is_encrypted {
             // The list says nothing about this password.
             let changed = self.disk.change_password(&who, &old.0, &new.0);
-            return changed.map_err(|problem| match problem {
-                Problem::TooOften => Answer::TooOften,
-                problem => not_saved("change the password", problem),
-            });
+            return changed.map_err(|problem| not_changed("change the password", problem));
         }
         let hash = hash(new)?;
         // This home was there before anyone chose a password, and stays as it is.
@@ -611,7 +608,7 @@ impl Service {
                     Err(_) => Err(Problem::Broken),
                 },
             };
-            recovery = made.map_err(|problem| not_saved("make a home", problem))?;
+            recovery = made.map_err(|problem| not_changed("make a home", problem))?;
         }
         let manages = flags & flags::MANAGES != 0;
         let added = self.change(|accounts| accounts.add(&who, name, manages, home, hash));
@@ -655,6 +652,14 @@ impl Service {
             0 => Ok(()),
             _ => self.remove_home(name, home),
         }
+    }
+}
+
+/// The same as `not_saved`, unless it was the TPM that refused.
+fn not_changed(what: &str, problem: Problem) -> Answer {
+    match (not_saved(what, problem), problem) {
+        (_, Problem::TooOften) => Answer::TooOften,
+        (answer, _) => answer,
     }
 }
 
