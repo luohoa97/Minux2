@@ -2,6 +2,10 @@ name: Desktops
 # Only on this branch, to try its build of KDE. Goes away before the merge.
 on:
   workflow_dispatch:
+    inputs:
+      run:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
@@ -16,7 +20,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kde
-          run-id: 52682223630
+          run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}
           path: /tmp/kde
       - run: |
@@ -31,5 +35,9 @@ jobs:
       - env:
           MINUX_COMPILE: never
         run: |
-          cargo xtask test =kde-disk 2>&1 | tail -5
+          cargo xtask test =kde-disk > /tmp/disk.log 2>&1 &
+          until grep -q Minux target/images/test-kde-disk.log 2>/dev/null; do sleep 0.2; done
+          cp --sparse=always target/images/test-kde-disk.disk /tmp/vm/disk
+          wait || true
+          tail -5 /tmp/disk.log
           bash .github/try/try.sh

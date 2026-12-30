@@ -573,6 +573,40 @@ pub const PACKAGES: &[Package] = &[
         ],
     },
     Package {
+        name: "sddm",
+        path: "pool/universe/s/sddm/sddm_0.21.0+git20251101.dfa5315.orig.tar.xz",
+        sha256: "1372c95d9c0a918afd26e0173554e5e879931d024aa15c20a44163114ece83d2",
+        settings: &[
+            "NO_SYSTEMD=ON",
+            "UID_MIN=1000",
+            "UID_MAX=65000",
+            "MINUX_PROGRAMS=sddm-greeter",
+            "MINUX_QML=ON",
+            // What its themes use, but nothing that starts programs or opens files.
+            "MINUX_PLUGINS=\
+             plugins/platforms/libqwayland;\
+             plugins/wayland-shell-integration/libxdg-shell;\
+             plugins/platforminputcontexts/libcompose*;\
+             plugins/imageformats/*;\
+             plugins/iconengines/*;\
+             plugins/kiconthemes6/*;\
+             plugins/kf6/kirigami/*;\
+             plugins/kf6/kwindowsystem/*;\
+             plugins/kf6/packagestructure/*;\
+             plugins/platformthemes/libKDE*;\
+             qml/Qt5Compat/*;\
+             qml/QtQml/*;\
+             qml/QtQuick/*;\
+             qml/QtCore/*;\
+             qml/org/kde/breeze/*;\
+             qml/org/kde/config/*;\
+             qml/org/kde/coreaddons/*;\
+             qml/org/kde/kirigami/*;\
+             qml/org/kde/ksvg/*;\
+             qml/org/kde/plasma/*",
+        ],
+    },
+    Package {
         name: "kwin",
         path: "pool/universe/k/kwin/kwin_6.7.5.orig.tar.xz",
         sha256: "6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2",

@@ -13,7 +13,7 @@ def btn(b,d): ev({'type':'btn','data':{'button':b,'down':d}}); time.sleep(.05)
 def click(x,y,b='left',n=1):
     pt(x,y)
     for _ in range(n): btn(b,True); btn(b,False)
-M={'>':['shift','dot'],'|':['shift','backslash'],'~':['shift','grave_accent'],' ':'spc','/':'slash','.':'dot','-':'minus',';':'semicolon','*':['shift','8'],'\n':'ret'}
+M={':':['shift','semicolon'],'>':['shift','dot'],'|':['shift','backslash'],'~':['shift','grave_accent'],' ':'spc','/':'slash','.':'dot','-':'minus',';':'semicolon','*':['shift','8'],'\n':'ret'}
 def key(k): q('send-key',keys=[{'type':'qcode','data':x} for x in (k if isinstance(k,list) else [k])]); time.sleep(.12)
 def typ(t):
     for c in t: key(M.get(c,['shift',c.lower()] if c.isupper() else c))

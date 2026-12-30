@@ -478,6 +478,274 @@ index 2a8cef0f..fa87c946 100644
      m_configView->requestActivate();
  }
  
+diff --git a/lookandfeel/components/WallpaperFader.qml b/lookandfeel/components/WallpaperFader.qml
+--- a/lookandfeel/components/WallpaperFader.qml
++++ b/lookandfeel/components/WallpaperFader.qml
+@@ -14,7 +14,7 @@
+     property Item clock
+     property Item mainStack
+     property Item footer
+-    property alias source: wallpaperBlur.source
++    property Item source
+     property real factor: 0
+     readonly property bool lightColorScheme: Math.max(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b) > 0.5
+ 
+@@ -30,47 +30,63 @@
+             easing.type: Easing.InOutQuad
+         }
+     }
+-    FastBlur {
+-        id: wallpaperBlur
++    // These need a graphics card. Without one, only the wallpaper's brightness changes.
++    readonly property bool softwareRendering: GraphicsInfo.api === GraphicsInfo.Software
++    Loader {
+         anchors.fill: parent
+-        radius: 50 * wallpaperFader.factor
++        // It's unknown until there is a window.
++        active: GraphicsInfo.api !== GraphicsInfo.Unknown && GraphicsInfo.api !== GraphicsInfo.Software
++        sourceComponent: Item {
++            FastBlur {
++                id: wallpaperBlur
++                anchors.fill: parent
++                source: wallpaperFader.source
++                radius: 50 * wallpaperFader.factor
++            }
++            ShaderEffect {
++                id: wallpaperShader
++                anchors.fill: parent
++                supportsAtlasTextures: true
++                property var source: ShaderEffectSource {
++                    sourceItem: wallpaperBlur
++                    live: true
++                    hideSource: true
++                    textureMirroring: ShaderEffectSource.NoMirroring
++                }
++
++                readonly property real contrast: 0.8 * wallpaperFader.factor + (1 - wallpaperFader.factor)
++                readonly property real saturation: 1.5 * wallpaperFader.factor + (1 - wallpaperFader.factor)
++                readonly property real intensity: (wallpaperFader.lightColorScheme ? 1.6 : 0.7) * wallpaperFader.factor + (1 - wallpaperFader.factor)
++
++                readonly property real transl: (1.0 - contrast) / 2.0;
++                readonly property real rval: (1.0 - saturation) * 0.2126;
++                readonly property real gval: (1.0 - saturation) * 0.7152;
++                readonly property real bval: (1.0 - saturation) * 0.0722;
++
++                property var colorMatrix: Qt.matrix4x4(
++                    contrast, 0,        0,        0.0,
++                    0,        contrast, 0,        0.0,
++                    0,        0,        contrast, 0.0,
++                    transl,   transl,   transl,   1.0).times(Qt.matrix4x4(
++                        rval + saturation, rval,     rval,     0.0,
++                        gval,     gval + saturation, gval,     0.0,
++                        bval,     bval,     bval + saturation, 0.0,
++                        0,        0,        0,        1.0)).times(Qt.matrix4x4(
++                            intensity, 0,         0,         0,
++                            0,         intensity, 0,         0,
++                            0,         0,         intensity, 0,
++                            0,         0,         0,         1
++                        ));
++
++                fragmentShader: "qrc:/qt/qml/org/kde/breeze/components/shaders/WallpaperFader.frag.qsb"
++            }
++        }
+     }
+-    ShaderEffect {
+-        id: wallpaperShader
++    Rectangle {
+         anchors.fill: parent
+-        supportsAtlasTextures: true
+-        property var source: ShaderEffectSource {
+-            sourceItem: wallpaperBlur
+-            live: true
+-            hideSource: true
+-            textureMirroring: ShaderEffectSource.NoMirroring
+-        }
+-
+-        readonly property real contrast: 0.8 * wallpaperFader.factor + (1 - wallpaperFader.factor)
+-        readonly property real saturation: 1.5 * wallpaperFader.factor + (1 - wallpaperFader.factor)
+-        readonly property real intensity: (wallpaperFader.lightColorScheme ? 1.6 : 0.7) * wallpaperFader.factor + (1 - wallpaperFader.factor)
+-
+-        readonly property real transl: (1.0 - contrast) / 2.0;
+-        readonly property real rval: (1.0 - saturation) * 0.2126;
+-        readonly property real gval: (1.0 - saturation) * 0.7152;
+-        readonly property real bval: (1.0 - saturation) * 0.0722;
+-
+-        property var colorMatrix: Qt.matrix4x4(
+-            contrast, 0,        0,        0.0,
+-            0,        contrast, 0,        0.0,
+-            0,        0,        contrast, 0.0,
+-            transl,   transl,   transl,   1.0).times(Qt.matrix4x4(
+-                rval + saturation, rval,     rval,     0.0,
+-                gval,     gval + saturation, gval,     0.0,
+-                bval,     bval,     bval + saturation, 0.0,
+-                0,        0,        0,        1.0)).times(Qt.matrix4x4(
+-                    intensity, 0,         0,         0,
+-                    0,         intensity, 0,         0,
+-                    0,         0,         intensity, 0,
+-                    0,         0,         0,         1
+-                ));
+-
+-        fragmentShader: "qrc:/qt/qml/org/kde/breeze/components/shaders/WallpaperFader.frag.qsb"
++        visible: wallpaperFader.softwareRendering
++        color: wallpaperFader.lightColorScheme ? "white" : "black"
++        opacity: 0.3 * wallpaperFader.factor
+     }
+ 
+     states: [
+--- a/applets/keyboardindicator/plugin/keystate.cpp
++++ b/applets/keyboardindicator/plugin/keystate.cpp
+@@ -25,19 +25,19 @@
+ }
+ }
+ 
+-KeyState::KeyState(QObject *parent)
++IndicatorKeyState::IndicatorKeyState(QObject *parent)
+     : QObject(parent)
+ {
+ }
+ 
+-KeyState::~KeyState() = default;
++IndicatorKeyState::~IndicatorKeyState() = default;
+ 
+-Qt::Key KeyState::key() const
++Qt::Key IndicatorKeyState::key() const
+ {
+     return m_key;
+ }
+ 
+-void KeyState::setKey(Qt::Key newKey)
++void IndicatorKeyState::setKey(Qt::Key newKey)
+ {
+     if (m_key == newKey) [[unlikely]] {
+         return;
+@@ -69,64 +69,64 @@
+     m_latched = m_keyInfo->isKeyLatched(m_key);
+     m_locked = m_keyInfo->isKeyLocked(m_key);
+ 
+-    connect(m_keyInfo.get(), &KModifierKeyInfo::keyPressed, this, &KeyState::onKeyPressed);
+-    connect(m_keyInfo.get(), &KModifierKeyInfo::keyLatched, this, &KeyState::onKeyLatched);
+-    connect(m_keyInfo.get(), &KModifierKeyInfo::keyLocked, this, &KeyState::onKeyLocked);
+-    connect(m_keyInfo.get(), &KModifierKeyInfo::keyAdded, this, &KeyState::onKeyAdded);
+-    connect(m_keyInfo.get(), &KModifierKeyInfo::keyRemoved, this, &KeyState::onKeyRemoved);
++    connect(m_keyInfo.get(), &KModifierKeyInfo::keyPressed, this, &IndicatorKeyState::onKeyPressed);
++    connect(m_keyInfo.get(), &KModifierKeyInfo::keyLatched, this, &IndicatorKeyState::onKeyLatched);
++    connect(m_keyInfo.get(), &KModifierKeyInfo::keyLocked, this, &IndicatorKeyState::onKeyLocked);
++    connect(m_keyInfo.get(), &KModifierKeyInfo::keyAdded, this, &IndicatorKeyState::onKeyAdded);
++    connect(m_keyInfo.get(), &KModifierKeyInfo::keyRemoved, this, &IndicatorKeyState::onKeyRemoved);
+ }
+ 
+-bool KeyState::pressed() const
++bool IndicatorKeyState::pressed() const
+ {
+     return m_pressed;
+ }
+ 
+-bool KeyState::latched() const
++bool IndicatorKeyState::latched() const
+ {
+     return m_latched;
+ }
+ 
+-bool KeyState::locked() const
++bool IndicatorKeyState::locked() const
+ {
+     return m_locked;
+ }
+ 
+-void KeyState::lock(bool lock)
++void IndicatorKeyState::lock(bool lock)
+ {
+     if (m_keyInfo) [[likely]] {
+         m_keyInfo->setKeyLocked(m_key, lock);
+     }
+ }
+ 
+-void KeyState::latch(bool latch)
++void IndicatorKeyState::latch(bool latch)
+ {
+     if (m_keyInfo) [[likely]] {
+         m_keyInfo->setKeyLatched(m_key, latch);
+     }
+ }
+ 
+-void KeyState::onKeyPressed(Qt::Key key, bool state)
++void IndicatorKeyState::onKeyPressed(Qt::Key key, bool state)
+ {
+     if (key == m_key) {
+         m_pressed = state;
+     }
+ }
+ 
+-void KeyState::onKeyLatched(Qt::Key key, bool state)
++void IndicatorKeyState::onKeyLatched(Qt::Key key, bool state)
+ {
+     if (key == m_key) {
+         m_latched = state;
+     }
+ }
+ 
+-void KeyState::onKeyLocked(Qt::Key key, bool state)
++void IndicatorKeyState::onKeyLocked(Qt::Key key, bool state)
+ {
+     if (key == m_key) {
+         m_locked = state;
+     }
+ }
+ 
+-void KeyState::onKeyAdded(Qt::Key key)
++void IndicatorKeyState::onKeyAdded(Qt::Key key)
+ {
+     if (key == m_key) {
+         m_pressed = m_keyInfo->isKeyPressed(m_key);
+@@ -135,7 +135,7 @@
+     }
+ }
+ 
+-void KeyState::onKeyRemoved(Qt::Key key)
++void IndicatorKeyState::onKeyRemoved(Qt::Key key)
+ {
+     if (key == m_key) {
+         m_pressed = false;
+--- a/applets/keyboardindicator/plugin/keystate.h
++++ b/applets/keyboardindicator/plugin/keystate.h
+@@ -17,10 +17,11 @@
+  * This QML object provides the current state of the keyboard modifiers,
+  * primarily useful for accessibility feature support.
+  */
+-class KeyState : public QObject
++// KGuiAddons has a class KeyState too, and both are in one program here.
++class IndicatorKeyState : public QObject
+ {
+     Q_OBJECT
+-    QML_ELEMENT
++    QML_NAMED_ELEMENT(KeyState)
+ 
+     /**
+      * @param key a modifier key
+@@ -32,8 +33,8 @@
+     Q_PROPERTY(bool locked READ locked NOTIFY lockedChanged)
+ 
+ public:
+-    explicit KeyState(QObject *parent = nullptr);
+-    ~KeyState() override;
++    explicit IndicatorKeyState(QObject *parent = nullptr);
++    ~IndicatorKeyState() override;
+ 
+     Qt::Key key() const;
+     void setKey(Qt::Key newKey);
+@@ -63,9 +64,9 @@
+ private:
+     std::shared_ptr<KModifierKeyInfo> m_keyInfo;
+     Qt::Key m_key = Qt::Key_Any;
+-    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(KeyState, bool, m_pressed, false, &KeyState::pressedChanged)
+-    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(KeyState, bool, m_latched, false, &KeyState::latchedChanged)
+-    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(KeyState, bool, m_locked, false, &KeyState::lockedChanged)
++    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(IndicatorKeyState, bool, m_pressed, false, &IndicatorKeyState::pressedChanged)
++    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(IndicatorKeyState, bool, m_latched, false, &IndicatorKeyState::latchedChanged)
++    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(IndicatorKeyState, bool, m_locked, false, &IndicatorKeyState::lockedChanged)
+ };
+ 
+ /**
 diff --git a/shell/main.cpp b/shell/main.cpp
 index 7f55101a..ec5f7686 100644
 --- a/shell/main.cpp
