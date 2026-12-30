@@ -349,10 +349,15 @@ None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have t
 | [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `hatpak install qpdfview` |
 | [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `hatpak install simsu` |
 | [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `hatpak install gottet` |
+| [Kate](https://apps.kde.org/kate/) 26.08 | Text files and code | `hatpak install kate` |
+| [Okular](https://apps.kde.org/okular/) 26.08 | PDFs and other documents | `hatpak install okular` |
+| [Gwenview](https://apps.kde.org/gwenview/) 26.08 | Pictures | `hatpak install gwenview` |
+| [Ark](https://apps.kde.org/ark/) 26.08 | Archives such as `.zip` and `.tar.gz` | `hatpak install ark` |
+| [KCalc](https://apps.kde.org/kcalc/) 26.08 | Calculating | `hatpak install kcalc` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and none asks you for anything.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and only Ark asks you for something: all your files, because it unpacks into any directory. It shows an archive without them too.
 - They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/.local/programs`.
-- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
+- KDE's five are in a [finished build](#finished-builds) of their own, `hatpaks`. The others are in LXQt's. Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
