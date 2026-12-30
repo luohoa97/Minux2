@@ -44,6 +44,14 @@ pub enum Task {
         /// `system update` put there
         #[arg(long, conflicts_with = "no_build")]
         installed: bool,
+        /// Add a finished program, from a directory that looks like the inside of a .hatpak.
+        /// Only for KDE, LXQt and GTK
+        #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, conflicts_with = "installed")]
+        with: Vec<PathBuf>,
+        /// How much memory Minux gets, in GB. With 2, only about three of KDE's programs fit
+        #[arg(long, value_name = "GB", default_value_t = 4,
+            value_parser = clap::value_parser!(u32).range(1..=64))]
+        memory: u32,
     },
     /// Make the container images that distros start from
     Base,
@@ -367,6 +375,8 @@ mod tests {
             gpu: false,
             no_build: false,
             installed: false,
+            with: Vec::new(),
+            memory: 4,
         };
         let test = |name: &str| Task::Test { name: name.into() };
         for (line, task, cores) in [
@@ -390,6 +400,8 @@ mod tests {
             gpu: true,
             no_build: false,
             installed: false,
+            with: Vec::new(),
+            memory: 4,
         };
         assert_eq!(read("run a/b.tar --gpu").unwrap().task, task);
         let task = Task::Run {
@@ -397,8 +409,15 @@ mod tests {
             gpu: false,
             no_build: true,
             installed: false,
+            with: vec!["a/b".into()],
+            memory: 8,
         };
-        assert_eq!(read("run kde --no-build").unwrap().task, task);
+        assert_eq!(
+            read("run kde --no-build --with a/b --memory 8")
+                .unwrap()
+                .task,
+            task
+        );
     }
 
     #[test]

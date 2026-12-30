@@ -16,6 +16,7 @@ cargo xtask run --gpu # programs can draw on your GPU, see below
 cargo xtask run lxqt # with LXQt instead of Weston, see below
 cargo xtask run kde # with KDE's Plasma and Dolphin, see below
 cargo xtask run kde --no-build # never compiles KDE: with the last finished build of it, and everything else from here
+cargo xtask run kde --with ~/Downloads/program --memory 8 # adds a finished program, from a directory with `bin` and `share` as in a hatpak, and gives Minux 8 GB instead of 4
 cargo xtask run gtk  # LXQt with programs from GNOME, see below
 cargo xtask run labwc # with only the compositor of LXQt
 cargo xtask run easton # with our own small compositor instead of Weston
@@ -500,7 +501,7 @@ The others only change what starts next, so type `reboot` when it suits you. `sy
 
 #### The image of KDE
 
-GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. If KDE itself changed, that waits for its new finished build, and takes the commit which that was made for if `main` has moved on since. So there are two ways to use Minux, on the same disk and with the same files:
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
 
 - **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
 - **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.

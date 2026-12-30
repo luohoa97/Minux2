@@ -24,13 +24,14 @@ unset KEY
 export REGISTRY_AUTH_FILE=$work/login
 skopeo login ghcr.io --username "$owner" --password-stdin <<<"$GH_TOKEN"
 
-# Disks go by when an image was signed, so an older commit must not come after a newer one.
+# Disks go by when an image was signed, so an older commit must not come after a newer one,
+# and the same one again would look like an update.
 # Before the first image, there is no list.
 tags=$(skopeo list-tags --retry-times 3 "docker://$image" | jq -r '.Tags[]') ||
     echo "::warning::Can't list the versions of $image. That's fine if this is the first."
 for tag in $tags; do
-    if [ "$tag" != "$COMMIT" ] && git merge-base --is-ancestor "$COMMIT" "$tag" 2>/dev/null; then
-        echo "::notice::There is already an image of $tag, which is newer."
+    if git merge-base --is-ancestor "$COMMIT" "$tag" 2>/dev/null; then
+        echo "::notice::There is already an image of $tag, which is the same commit or newer."
         exit
     fi
 done
