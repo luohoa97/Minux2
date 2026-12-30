@@ -2593,7 +2593,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(560, 335, 0xbb_dd_ef),
+            Pixel(570, 335, 0xbb_dd_ef),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -6022,18 +6022,22 @@ fn main() -> ExitCode {
             gpu,
             no_build,
             installed,
+            with,
+            memory,
         } => {
             if no_build {
                 prebuilt::use_last();
             }
+            let hardware = (cores, gpu, memory);
             match what {
-                what if installed => run_installed(&what, (cores, gpu)),
-                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+                what if installed => run_installed(&what, hardware),
                 What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                    run_desktop(&mode, (cores, gpu))
+                    run_desktop(&mode, &with, hardware)
                 }
-                What::Mode(mode) => run(&mode, (cores, gpu)),
-                What::Image(file) => run_distro(&file, (cores, gpu)),
+                _ if !with.is_empty() => Err("--with only works for kde, lxqt and gtk".into()),
+                What::Mode(Mode::Qt) => run_qt(hardware),
+                What::Mode(mode) => run(&mode, hardware),
+                What::Image(file) => run_distro(&file, hardware),
             }
         }
         Task::Base => base(),
@@ -6125,9 +6129,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// How many CPUs Minux gets, if someone chose that, and whether it can draw on this
-/// computer's GPU.
-type Hardware = (Option<usize>, bool);
+/// How many CPUs Minux gets, if someone chose that, whether it can draw on this
+/// computer's GPU, and its memory in GB.
+type Hardware = (Option<usize>, bool, u32);
 
 /// How many CPUs people get: some, but never more than the computer has.
 fn usual_cores() -> usize {
@@ -6336,8 +6340,8 @@ fn run_qt(hardware: Hardware) -> Result<()> {
 }
 
 /// LXQt or KDE in place of Weston, or LXQt with the programs that use GTK 4.
-fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
-    let system = desktop(mode)?;
+fn run_desktop(mode: &Mode, with: &[PathBuf], hardware: Hardware) -> Result<()> {
+    let system = desktop(mode, with)?;
     let title = format!("{} from {}", system.name(), now()?);
     let offer = new_version(WESTON_OPTIONS, system, &title)?.from_here();
     let (image, options) = disk_name(mode);
@@ -6389,12 +6393,12 @@ const KDE_IMAGE: &str = "ghcr.io/luohoa97/minux-kde:latest";
 
 /// Makes an image of the same system that `run` starts.
 fn pack_desktop(mode: &Mode, file: &Path) -> Result<()> {
-    let tree = desktop(mode)?.into_tree(distro::DEFAULT_SERVICES);
+    let tree = desktop(mode, &[])?.into_tree(distro::DEFAULT_SERVICES);
     oci::write(file, "localhost/minux:latest", &[oci::layer(&tree)?])
 }
 
-/// All of a system with LXQt or KDE.
-fn desktop(mode: &Mode) -> Result<Distro> {
+/// All of a system with LXQt or KDE. `with` are directories with more programs.
+fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (name, services, desktop) = match mode {
@@ -6405,6 +6409,9 @@ fn desktop(mode: &Mode) -> Result<Distro> {
     desktop.add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
         gtk::add_to_usr(&mut usr)?;
+    }
+    for directory in with {
+        add_directory(&mut usr, directory)?;
     }
     let release = usr.iter_mut().find(|entry| entry.path == "lib/os-release");
     if let Some(text) = release.and_then(|entry| entry.contents.as_mut()) {
@@ -6432,6 +6439,26 @@ fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) 
     Ok(())
 }
 
+/// Puts everything from a directory in `/usr`, which has `bin`, `share/needs` and so on, as
+/// in a hatpak. It can't replace anything.
+fn add_directory(usr: &mut Vec<Entry>, directory: &Path) -> Result<()> {
+    let show = directory.display();
+    let new = entries(directory).map_err(|why| format!("{show}: {why}"))?;
+    if !new.iter().any(|entry| entry.path.starts_with("bin/")) {
+        return Err(format!("{show} has no directory `bin` with a program").into());
+    }
+    let places = |entry: &Entry| ["bin", "share"].contains(&entry.path.split('/').next().unwrap());
+    for entry in new.into_iter().filter(places) {
+        match usr.iter().find(|other| other.path == entry.path) {
+            None => usr.push(entry),
+            // Both have this directory.
+            Some(other) if other.contents.is_none() && entry.contents.is_none() => {}
+            Some(_) => return Err(format!("{show}: Minux already has {}", entry.path).into()),
+        }
+    }
+    Ok(())
+}
+
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
@@ -6444,7 +6471,7 @@ fn start(
     versions: usize,
     options: &str,
     disk: &Path,
-    (cores, gpu): Hardware,
+    (cores, gpu, memory): Hardware,
 ) -> Result<()> {
     // Easton and the shell without windows draw to the bootloader's picture, which is
     // smaller with a card for virtual machines.
@@ -6458,7 +6485,7 @@ fn start(
     }
     let mut qemu = qemu(
         None,
-        MEMORY,
+        &format!("{memory}G"),
         cores.unwrap_or_else(usual_cores),
         true,
         match has_desktop {
