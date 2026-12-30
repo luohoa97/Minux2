@@ -9,7 +9,7 @@
 use crate::{
     capability::{LookupError, Object, Rights, Table},
     frame::Frame,
-    ipc::{Notifier, Receiver, Sender, Waiter},
+    ipc::{Notifier, Queue, Receiver, Sender, Waiter},
 };
 use core::ops::Range;
 
@@ -81,8 +81,8 @@ enum Use {
     /// `size` counts all frames, this one included, and `used` those before
     /// the mark.
     Untyped { size: u32, used: u32 },
-    /// `bits` is only for notifications.
-    Object { kind: Kind, bits: u64 },
+    /// `queue` is only for endpoints and notifications, and `bits` for notifications.
+    Object { kind: Kind, queue: Queue, bits: u64 },
 }
 
 /// What the kernel remembers about one frame.
@@ -94,6 +94,9 @@ pub struct Record {
     /// How many mappings, threads or address spaces need this object.
     users: u32,
 }
+
+// There is one for every frame of memory. The queue fits where there was nothing before.
+const _: () = assert!(size_of::<Record>() == 24);
 
 impl Record {
     pub const RESERVED: Self = Self {
@@ -112,6 +115,20 @@ impl Record {
 
     pub(crate) fn is_reserved(&self) -> bool {
         self.what == Use::Reserved
+    }
+
+    /// An endpoint or notification in any state.
+    #[cfg(kani)]
+    pub(crate) fn any_with_queue(kind: Kind) -> Self {
+        Self {
+            what: Use::Object {
+                kind,
+                queue: kani::any(),
+                bits: kani::any(),
+            },
+            generation: kani::any(),
+            users: 0,
+        }
     }
 
     #[cfg(kani)]
@@ -192,7 +209,11 @@ impl<'a> Objects<'a> {
                 size: frames,
                 used: 1,
             },
-            _ => Use::Object { kind, bits: 0 },
+            _ => Use::Object {
+                kind,
+                queue: Queue::EMPTY,
+                bits: 0,
+            },
         };
         if kind != Kind::Untyped {
             for rest in first + 1..first + frames {
@@ -334,6 +355,19 @@ impl<'a> Objects<'a> {
         match &mut self.records[notification.frame as usize].what {
             Use::Object { bits, .. } => Some(bits),
             _ => None,
+        }
+    }
+
+    /// Who waits at a live endpoint or notification.
+    pub(crate) fn queue(&mut self, id: ObjectId) -> &mut Queue {
+        let kind = self.kind(id);
+        assert!(
+            matches!(kind, Some(Kind::Endpoint | Kind::Notification)),
+            "waiting on something that is gone"
+        );
+        match &mut self.records[id.frame as usize].what {
+            Use::Object { queue, .. } => queue,
+            _ => unreachable!("it has a kind like that"),
         }
     }
 
@@ -707,6 +741,11 @@ pub(crate) mod proofs {
     impl<'a> Objects<'a> {
         pub(crate) fn new_for_proof(records: &'a mut [Record]) -> Self {
             Self { records }
+        }
+
+        /// Whatever object of this kind the frame has.
+        pub(crate) fn id_for_proof(&self, frame: usize) -> ObjectId {
+            self.id(frame as u32)
         }
     }
 }

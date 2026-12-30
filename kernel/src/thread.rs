@@ -18,16 +18,17 @@ use crate::{
     trap::{self, Fault, TrapFrame},
 };
 use abi::Error;
-use core::arch::naked_asm;
+use core::{arch::naked_asm, mem::MaybeUninit};
 use kcore::{
     frame::{FRAME_SIZE, Frame},
     ipc::Notifier,
-    object::{ObjectId, THREAD_FRAMES},
+    object::{ObjectId, Objects, THREAD_FRAMES},
     paging::{KernelAccess, MapError, is_user_address},
     schedule::{Schedule, Urgency},
 };
 
-pub const MAX_THREADS: usize = 512;
+/// Each one takes about 1 KB, whether it's used or not.
+pub const MAX_THREADS: usize = 2048;
 /// The idle threads come after all others.
 const SLOTS: usize = MAX_THREADS + MAX_CPUS;
 
@@ -164,17 +165,34 @@ struct Scheduler {
     awaited: Option<ObjectId>,
 }
 
-static mut SCHEDULER: Scheduler = Scheduler {
-    threads: [const { Thread::EMPTY }; SLOTS],
-    current: [MAIN; MAX_CPUS],
-    since: [0; MAX_CPUS],
-    cpus: [Cpu::Busy; MAX_CPUS],
-    schedule: Schedule::new(),
-    woke: false,
-    used: 0,
-    earliest: NEVER,
-    awaited: None,
-};
+/// [`init`] fills this in. Otherwise all these empty slots would be in the kernel's file.
+static mut SCHEDULER: MaybeUninit<Scheduler> = MaybeUninit::uninit();
+
+/// Prepares the scheduler.
+///
+/// # Safety
+/// Call once, before anything else here and before [`smp::acquire`].
+pub unsafe fn init() {
+    // A copy of this, because it's large for a stack too.
+    static SCHEDULE: Schedule<MAX_THREADS> = Schedule::new();
+    let scheduler = (&raw mut SCHEDULER).cast::<Scheduler>();
+    // SAFETY: nothing else uses it yet, and this writes every field. It is too large to put
+    // it together on the stack.
+    unsafe {
+        let threads = (&raw mut (*scheduler).threads).cast::<Thread>();
+        for slot in 0..SLOTS {
+            threads.add(slot).write(Thread::EMPTY);
+        }
+        (&raw mut (*scheduler).schedule).copy_from_nonoverlapping(&raw const SCHEDULE, 1);
+        (&raw mut (*scheduler).current).write([MAIN; MAX_CPUS]);
+        (&raw mut (*scheduler).since).write([0; MAX_CPUS]);
+        (&raw mut (*scheduler).cpus).write([Cpu::Busy; MAX_CPUS]);
+        (&raw mut (*scheduler).woke).write(false);
+        (&raw mut (*scheduler).used).write(0);
+        (&raw mut (*scheduler).earliest).write(NEVER);
+        (&raw mut (*scheduler).awaited).write(None);
+    }
+}
 
 /// The slot of the main thread, which is the first.
 const MAIN: usize = 0;
@@ -204,9 +222,9 @@ pub fn guard_page_owner(address: u64) -> Option<usize> {
 /// The reference must end before anything else uses the scheduler.
 fn scheduler() -> &'static mut Scheduler {
     smp::assert_locked();
-    let scheduler = &raw mut SCHEDULER;
-    // SAFETY: with the lock, nothing else is using this, and no function here holds
-    // on to the reference while it calls another.
+    let scheduler = (&raw mut SCHEDULER).cast::<Scheduler>();
+    // SAFETY: `init` filled it in. With the lock, nothing else is using this, and no function
+    // here holds on to the reference while it calls another.
     unsafe { &mut *scheduler }
 }
 
@@ -476,14 +494,18 @@ pub fn create(kernel: &mut KernelSpace, slot: usize, object: ObjectId) {
 
 /// Removes a thread, whatever it is doing, also on another CPU. Returns the program,
 /// whose objects it used, if it was started.
-pub fn destroy(kernel: &mut KernelSpace, object: ObjectId) -> Option<Program> {
+pub fn destroy(
+    kernel: &mut KernelSpace,
+    objects: &mut Objects,
+    object: ObjectId,
+) -> Option<Program> {
     let slot = find(object)?;
     assert!(slot != current(), "a thread can't destroy itself");
     if threads()[slot].state == State::Running {
         take_away(slot);
     }
     scheduler().schedule.leave(slot);
-    ipc::thread_ended(slot);
+    ipc::thread_ended(objects, slot);
     let program = threads()[slot].program;
     let (cycles, cpu_time) = (threads()[slot].cycles, threads()[slot].cpu_time);
     threads()[slot] = Thread::EMPTY;
@@ -539,6 +561,15 @@ fn count_all_cycles() {
     for cpu in 0..smp::count() {
         count_cycles(cpu);
     }
+}
+
+/// For how long CPUs had no thread to run, over all of them.
+pub fn idle_cycles() -> u64 {
+    count_all_cycles();
+    threads()[MAX_THREADS..]
+        .iter()
+        .map(|idle| idle.cycles)
+        .sum()
 }
 
 /// Call this before the current thread starts or stops working for another one, so that
@@ -816,7 +847,7 @@ fn switch_to(next: usize) {
         _ => unreachable!("switching to a thread that isn't ready"),
     };
     scheduler().cpus[cpu] = state;
-    let scheduler = &raw mut SCHEDULER;
+    let scheduler = (&raw mut SCHEDULER).cast::<Scheduler>();
     // SAFETY: this CPU has the lock, as checked above, so nothing else is using the
     // scheduler. The references end before the switch, and the stack pointer of such a
     // thread always comes from `prepare_stack` or an earlier switch.
@@ -930,7 +961,7 @@ pub fn user_frame(slot: usize) -> *mut TrapFrame {
 /// Ends the current program.
 pub fn exit(status: ExitStatus) -> ! {
     let current = current();
-    ipc::thread_ended(current);
+    kernel::with(|kernel| ipc::thread_ended(&mut kernel.objects, current));
     if let Some(watcher) = threads()[current].watcher {
         ipc::signal(watcher);
     }

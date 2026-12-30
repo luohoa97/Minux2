@@ -49,6 +49,7 @@ extern "C" fn kmain() -> ! {
         trap::init();
         trap::init_cpu(0);
         cpu::init();
+        thread::init();
         smp::acquire();
         let mut memory = memory::init();
         apic::init(&mut memory);
@@ -152,6 +153,9 @@ extern "C" fn main_thread(_: usize) {
         selftest::run(name, &mut memory);
     }
     ipc::use_fast_path(options().all(|o| o != "slow-ipc"));
+    if options().any(|o| o == "lock-times") {
+        smp::measure_lock();
+    }
 
     let file = programs.get(option("init=").unwrap_or("init"));
     let argument = option("argument=").map_or(0, |a| a.parse().expect("a number"));

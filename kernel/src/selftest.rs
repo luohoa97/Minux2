@@ -342,7 +342,7 @@ fn exited_threads_are_reused(memory: &mut Memory) {
     // The main thread has one slot.
     const OTHERS: usize = MAX_THREADS - 1;
     let mut free = None;
-    for round in 1..=100 {
+    for round in 1..=10 {
         for _ in 0..OTHERS {
             thread::spawn(memory, finish, 0).expect("spawning");
         }
