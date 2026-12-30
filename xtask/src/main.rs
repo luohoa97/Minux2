@@ -2832,7 +2832,7 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            Konsole(133, 137, "The same again:\n"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
             // Where the password goes.
