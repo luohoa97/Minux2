@@ -4,7 +4,7 @@ use crate::{
     interrupts, ipc,
     kernel::{self, Kernel},
     port::{inb, inl, inw, outb, outl, outw},
-    serial,
+    serial, smp,
     thread::{self, ExitStatus, Program, Progress},
     timer,
     trap::TrapFrame,
@@ -95,7 +95,13 @@ pub fn handle(frame: *mut TrapFrame) {
             unsafe {
                 (*frame).rdi = timer::clock();
                 (*frame).rsi = timer::date_at_boot();
+                [(*frame).rdx, (*frame).r10] = timer::step();
             }
+            Ok(())
+        }
+        abi::CPUS => {
+            // SAFETY: as above.
+            unsafe { (*frame).rdi = smp::count() as u64 };
             Ok(())
         }
         abi::SLEEP => {

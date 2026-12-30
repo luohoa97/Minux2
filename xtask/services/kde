@@ -724,6 +724,8 @@ endpoint
 approvals
 network internet
 directory /var/lib/hatpak write
+# What the user has for themselves already, so that it doesn't come twice.
+directory ~/.local/hatpak read
 directory /etc/hatpak read
 directory /etc/certificates read
 directory /usr/share/certificates read

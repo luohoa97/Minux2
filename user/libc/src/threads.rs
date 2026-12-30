@@ -59,8 +59,8 @@ pub struct Thread {
     news: Notification,
     /// The same with a bit, which wakes it.
     bell: Notification,
-    /// Set while it waits for anything that [`changed`] is about.
-    looks: Cell<bool>,
+    /// What it waits for now, for [`changed_for`]. Zero if it doesn't.
+    looks: Cell<u64>,
     /// The word that it waits for, or null.
     word: Cell<*const u32>,
     /// What it has for each key.
@@ -77,6 +77,8 @@ pub struct Thread {
     pub mask: Cell<u64>,
     slot: usize,
     stack: usize,
+    /// Memory that it can use without the lock.
+    pub cache: heap::Cache,
 }
 
 // SAFETY: threads of the program only use each other's parts with the lock.
@@ -89,7 +91,7 @@ impl Thread {
             number,
             news: Notification(0),
             bell: Notification(0),
-            looks: Cell::new(false),
+            looks: Cell::new(0),
             word: Cell::new(null()),
             values: UnsafeCell::new(Vec::new()),
             start: None,
@@ -101,6 +103,7 @@ impl Thread {
             mask: Cell::new(0),
             slot: usize::MAX,
             stack: 0,
+            cache: heap::Cache::new(),
         }
     }
 }
@@ -160,6 +163,12 @@ pub fn number() -> usize {
     current().number
 }
 
+/// The thread's own place among those that wait for the lock. The first one has the last.
+pub fn place() -> usize {
+    current().slot.min(lock::PLACES - 1)
+}
+const _: () = assert!(MAX_THREADS < lock::PLACES);
+
 /// How large the stack of the thread is that runs `main`.
 pub fn main_stack() -> usize {
     let mut size = 64 << 10;
@@ -202,25 +211,43 @@ fn for_all(mut f: impl FnMut(&Thread)) {
     });
 }
 
-/// Wakes all threads that wait for something in [`crate::events`]. They look again.
+/// Everything that isn't only about this program's own memory: windows, the network, pipes,
+/// other programs and so on.
+pub const OUTSIDE: u64 = 1 << 63;
+
+/// The bit for one of the things that only change when a thread of this program uses them.
+/// Two of them can have the same. Then threads look once too often.
+pub fn bit_for<T>(what: *const T) -> u64 {
+    1 << ((what as u64 >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) % 63
+}
+
+/// Wakes all threads that wait for something [`OUTSIDE`] in [`crate::events`]. They look
+/// again.
 pub fn changed() {
-    if lock::is_on() {
+    changed_for(OUTSIDE);
+}
+
+/// Wakes only those that wait for one of these things. With many threads, waking all would
+/// take longer than what they do.
+pub fn changed_for(bits: u64) {
+    if bits != 0 && lock::is_on() {
         let _lock = hold();
         for_all(|thread| {
-            if thread.looks.replace(false) {
+            if thread.looks.get() & bits != 0 {
+                thread.looks.set(0);
                 let _ = thread.bell.notify();
             }
         });
     }
 }
 
-/// Waits until [`changed`], at most this many milliseconds. It can return early. The
-/// caller must hold the lock, which others can get meanwhile.
-pub fn wait_for_change(limit: Option<u64>) {
+/// Waits until [`changed_for`] one of these things, at most this many milliseconds. It can
+/// return early. The caller must hold the lock, which others can get meanwhile.
+pub fn wait_for_change(bits: u64, limit: Option<u64>) {
     let this = current();
-    this.looks.set(true);
+    this.looks.set(bits);
     sleep(this, limit);
-    this.looks.set(false);
+    this.looks.set(0);
 }
 
 fn sleep(this: &Thread, limit: Option<u64>) {
@@ -322,6 +349,7 @@ fn take_slot(stack: u64) -> Result<usize, Error> {
             }
             // The region can't use one frame itself, and there is the notification.
             let region = make_region(memory, THREAD_FRAMES + 2)?;
+            lock::make_bed(SLOTS.with(|slots| slots.len()), memory)?;
             SLOTS.with(|slots| {
                 slots.push(Slot {
                     region,
@@ -482,6 +510,9 @@ pub fn run(main: Start, argument: *mut c_void, stack: usize) -> Error {
         Ok(news) => news,
         Err(error) => return error,
     };
+    if let Err(error) = lock::make_bed(lock::PLACES - 1, heap::source().1) {
+        return error;
+    }
     lock::turn_on();
     if let Err(error) = start(main, argument, stack, true) {
         return error;
@@ -643,6 +674,8 @@ extern "C" fn pthread_exit(result: *mut c_void) -> ! {
         // SAFETY: only this thread uses them.
         drop(core::mem::take(unsafe { &mut *this.values.get() }));
         this.result.set(result);
+        // Nothing after this uses the heap.
+        this.cache.empty();
     }
     this.is_done.store(1, Ordering::Release);
     wake(this.is_done.as_ptr(), u32::MAX);
@@ -813,7 +846,7 @@ extern "C" fn sched_getcpu() -> i32 {
     set_errno(ENOSYS)
 }
 
-/// Only the first CPU, like `sysconf`. Rust's standard library asks this.
+/// All of them, since nothing ties a thread to one. Rust's standard library asks this.
 ///
 /// # Safety
 /// `result` must be valid for a write of `size` bytes.
@@ -823,10 +856,12 @@ unsafe extern "C" fn sched_getaffinity(_thread: i32, size: usize, result: *mut u
     if size == 0 || !size.is_multiple_of(8) {
         return set_errno(EINVAL);
     }
-    // SAFETY: the caller guarantees it, and `size` isn't zero.
+    // SAFETY: the caller guarantees it, and each CPU has its bit in there.
     unsafe {
         result.write_bytes(0, size);
-        result.write(1);
+        for cpu in 0..rt::cpus().min(size * 8) {
+            *result.add(cpu / 8) |= 1 << (cpu % 8);
+        }
     }
     0
 }

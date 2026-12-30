@@ -1,5 +1,7 @@
 window
 memory
+# Only to play.
+sound
 # A page can lead to any computer, so it may reach all public ones, but none in the same
 # private network.
 network internet
