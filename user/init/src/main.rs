@@ -467,7 +467,10 @@ impl Init {
                     match services::inside(name) {
                         Some(file) => file,
                         None => {
-                            let file = files.find(name).expect("checked above");
+                            let Some(file) = files.find(name) else {
+                                log!("init: {name} isn't part of init");
+                                return Err(Error::BadArgument);
+                            };
                             // SAFETY: nothing else is there.
                             unsafe {
                                 map_whole_file(file, init::SPACE, memory, place(MAX_FILES + i))
