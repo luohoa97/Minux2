@@ -24,6 +24,6 @@ cp "$here/chromium.needs" "$to/share/needs/"
 cp "$here/chromium.desktop" "$to/share/applications/"
 version=$(sed -n 's/^version //p' "$here/about")
 archive=$(cd "$(dirname "$to")" && pwd)/chromium-$version.tar.xz
-tar -C "$to" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - about bin share | xz -T0 -3 >"$archive"
+tar -C "$to" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - about bin share | xz -T0 -6 >"$archive"
 (cd "$(dirname "$archive")" && sha256sum "chromium-$version.tar.xz") >"$here/package.sha256"
 echo "$archive"

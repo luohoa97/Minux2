@@ -2,6 +2,8 @@ window
 memory
 # Only to play.
 sound
+# Draws pages with the graphics card, if there is one.
+gpu
 # A page can lead to any computer, so it may reach all public ones, but none in the same
 # private network.
 network internet
