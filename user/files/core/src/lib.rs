@@ -8,6 +8,7 @@
 pub mod archive;
 pub mod content;
 mod homes;
+mod locks;
 pub mod mount;
 pub mod server;
 pub mod settings;

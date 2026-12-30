@@ -31,9 +31,9 @@ use programs::{MAX_PROGRAMS, Programs, is_connection};
 use rt::{
     Extra, Log, Message, Received, clock, date_at_boot,
     files::{
-        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES, LIST, MAKE,
-        MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE, ROOT,
-        SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
+        ADOPT, BUFFER_SIZE, CLOSE, CONNECT, END, EXPECT, FRAME, Failure, GRANT, HOMES, LIST, LOCK,
+        MAKE, MAKE_DIRECTORY, MAX_GRANT_PATH, MAX_PATH, OK, OPEN, READ, REMOVE, RENAME, RESIZE,
+        ROOT, SAVE, SET_MODE, SHARE, STATUS, SYNC, WRITE, node,
     },
     loader::map_whole_file,
     object::{copy, delete},
@@ -426,6 +426,15 @@ impl Service {
                 let length = path(0, a)?;
                 server.set_mode(client, open, &paths[..length], b as u16, now)?;
                 [0; 2]
+            }
+            LOCK => {
+                let mut stopped = server.lock(client, open, (a, b), c)?;
+                if stopped.is_some() {
+                    // The one that has it may have just ended.
+                    programs.free_dead(server)?;
+                    stopped = server.lock(client, open, (a, b), c)?;
+                }
+                [stopped.unwrap_or(0), 0]
             }
             SAVE => {
                 server.save(client, open)?;
