@@ -2,7 +2,7 @@ use crate::{
     about::{is_name, is_text, is_version, repository_url},
     from_hex, to_hex, value,
 };
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 /// Where a program's file of needs is in its contents, in between `/` and `NAME.needs`.
 pub const NEEDS: &str = "share/needs";
@@ -138,4 +138,23 @@ pub fn name_for(url: &str, is_taken: impl Fn(&str) -> bool) -> String {
     let mut all = core::iter::once(name.clone()).chain(others);
     let free = all.find(|name| is_name(name) && !is_taken(name));
     free.unwrap_or_else(|| url.into())
+}
+
+/// The repositories that come with the system. Each line of the text has a name, an address and
+/// a key. What makes no sense is left out, and so are lines that start with `#`.
+pub fn defaults(text: &str) -> Vec<Remote<'_>> {
+    let read = |line| {
+        let mut words = str::split_ascii_whitespace(line);
+        let name = words.next().filter(|name| is_name(name))?;
+        let url = words.next().and_then(repository_url)?;
+        let key = from_hex(words.next()?)?;
+        words.next().is_none().then_some(Remote {
+            name,
+            url,
+            key,
+            number: 0,
+            title: url,
+        })
+    };
+    text.lines().filter_map(read).collect()
 }

@@ -646,7 +646,7 @@ hatpak list
 hatpak show thing.hatpak                        # what is in it, without installing it
 ```
 
-There is no central repository. Each hatpak can name the one that it gets updates from, and you can add any others:
+Everyone has [our own repository](#our-own-hatpaks) from the start, under the name `hatpak`. Each hatpak can name another one that it gets updates from, and you can add any others:
 
 ```sh
 hatpak remote add games https://example.com/programs   # you choose the name
@@ -655,6 +655,10 @@ hatpak find chess                               # which ones have it
 hatpak remote list
 hatpak remote remove games                      # once nothing from there is installed
 ```
+
+Which ones are there from the start is in `/etc/hatpak/remotes`, with their keys, and a distro can have its own file. `hatpak remote remove` works for those too, only for you, and they stay away after an update of the system.
+
+Tab in fish completes the names of programs too. It uses the lists that `find`, `install` and `update` got last, so it doesn't wait for the internet, except for up to three seconds the first time.
 
 One that came with a program is called like the end of its address. `hatpak remote add` with another name renames it.
 
@@ -704,11 +708,7 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
-
-```sh
-hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-```
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Every user has it from the start, so `hatpak install featherpad` finds it.
 
 GitHub fills it. After each merge into `main`, [a workflow](.github/workflows/hatpaks.yml) builds the ones whose version isn't there yet, signs them and the list, and pushes them. The key that signs them is a secret that only `main` gets, in a job where nothing that was compiled runs.
 
