@@ -82,6 +82,15 @@ pub enum Task {
         /// What people see as its name
         title: String,
     },
+    /// Build our own programs that aren't in the image as .hatpak files, and sign a list of them
+    Publish {
+        /// Where to put them. Any web server can have that directory
+        #[arg(value_hint = ValueHint::DirPath)]
+        directory: PathBuf,
+        /// The private key
+        #[arg(value_hint = ValueHint::FilePath)]
+        key: PathBuf,
+    },
     /// Make what compilers need to build C programs for Minux
     Sysroot,
     /// Make what Rust needs to build programs for Minux

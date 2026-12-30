@@ -1,6 +1,6 @@
 //! Makes `.hatpak` files, and repositories with them. `user/hatpak/core` says what is in both.
 
-use crate::{Entry, Result, entries, keys, now_number};
+use crate::{Entry, Result, check, entries, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hatpak_core::{About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,8 @@ use start_page::Needs;
 use std::{
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::{self, Path, PathBuf},
+    process::Command,
 };
 
 /// Packs a directory that looks as `hatpak-core` describes. Returns the path of the file,
@@ -198,12 +199,14 @@ pub fn repository(directory: &Path, key: &Path, title: &str) -> Result<PathBuf> 
     Ok(path)
 }
 
+const FOR_TESTS: &str = "https://example.com/programs";
+/// Only for tests, so everyone can know it.
+const PRIVATE: [u8; 32] = [7; 32];
+
 /// What the tests find on the fake internet. `hop` is fish with another name, because that
 /// can say what it finds. `jump` is Snake, which has a window.
 pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
-    const URL: &str = "https://example.com/programs";
-    // Only here, so everyone can know them.
-    const PRIVATE: [u8; 32] = [7; 32];
+    const URL: &str = FOR_TESTS;
     const OTHER: [u8; 32] = [8; 32];
     let file = |path: &str, contents: &[u8]| Entry {
         path: path.to_owned(),
@@ -266,6 +269,62 @@ pub fn for_tests(fish: &[u8], snake: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         }
     }
     Ok(all)
+}
+
+/// What people see as the name of our own repository.
+const TITLE: &str = "Programs for Minux";
+
+/// Fills a directory with our own programs, and signs the list. Those that are there already
+/// stay as they are, so a new one needs a new version.
+pub fn publish(directory: &Path, key: &Path) -> Result<PathBuf> {
+    let private = keys::read_private(key)?;
+    for program in programs::hatpaks() {
+        let (name, version) = program?;
+        let path = directory.join(format!("{name}-{version}.hatpak"));
+        if path.exists() {
+            continue;
+        }
+        // Their licenses want that whoever gets a program can get its source too: that of
+        // exactly this build, with our changes and what builds it.
+        archive_source(&directory.join(format!("{name}-{version}-source.tar.gz")))?;
+        let file = make(&lxqt::hatpak(name)?, &private, now_number()?)?;
+        fs::write(&path, file)?;
+        println!("{}", path.display());
+    }
+    repository(directory, key, TITLE)
+}
+
+/// Writes all files of the last commit, without the history. The build downloads the rest from
+/// where others publish it.
+fn archive_source(path: &Path) -> Result<()> {
+    let git = |arguments: &[&str]| {
+        let mut command = Command::new("git");
+        command.current_dir(root()).args(arguments);
+        command
+    };
+    let changes = git(&["status", "--porcelain"]).output()?;
+    if !changes.status.success() || !changes.stdout.is_empty() {
+        return Err("commit your changes first, because their source gets published".into());
+    }
+    let path = path::absolute(path)?;
+    check(git(&["archive", "--format=tar.gz", "HEAD", "--output"]).arg(path))
+}
+
+/// One of [our own programs](publish), as if it was from the good repository of [`for_tests`].
+pub fn own_for_tests(name: &str) -> Result<(String, Vec<u8>)> {
+    let mut files = lxqt::hatpak(name)?;
+    let about = about_in(&files)?;
+    let about = About::parse(&about)?;
+    let text = format!(
+        "name {name}\nversion {}\nrepository {FOR_TESTS}\nsummary {}\n",
+        about.version, about.summary
+    );
+    files.retain(|entry| entry.path != "about");
+    files.push(Entry {
+        path: "about".to_owned(),
+        contents: Some(text.into()),
+    });
+    Ok((format!("/{name}.hatpak"), make(&files, &PRIVATE, 1)?))
 }
 
 #[cfg(test)]

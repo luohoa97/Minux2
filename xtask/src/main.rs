@@ -1855,6 +1855,51 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // One of our own programs that isn't in the image, from its file to playing it.
+    Test {
+        name: "lxqt-gottet",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Terminal(280, 157, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g o t t e t dot h a t p a k ret",
+            ),
+            Terminal(280, 157, "Installed gottet 1.2.8. Type gottet to start it"),
+            // The panel looks for new programs about once a second.
+            Pause(5000),
+            Point(14, 784),
+            Button(true),
+            Button(false),
+            Pixel(470, 284, 0x3c_8c_e6),
+            Point(386, 394),
+            Button(true),
+            Button(false),
+            Pixel(470, 394, 0x3c_8c_e6),
+            Point(80, 284),
+            Button(true),
+            Button(false),
+            Log("launcher: started gottet"),
+            Pause(8000),
+            Pixel(1, 1, 0x12_34_56),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // A program that the user installs is in the menu right away, and an update keeps what the
     // user allowed.
     Test {
@@ -4763,6 +4808,9 @@ fn main() -> ExitCode {
                 title,
             } => hatpak::repository(&directory, &key, &title)
                 .map(|path| println!("{}", path.display())),
+            Task::Publish { directory, key } => {
+                hatpak::publish(&directory, &key).map(|path| println!("{}", path.display()))
+            }
             Task::Gtk => gtk::build(),
             Task::Sysroot => sysroot::make().map(|path| println!("{}", path.display())),
             Task::Toolchain => sysroot::archive()
@@ -5288,7 +5336,12 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
     make_system_disk(doom)?;
     if tests.iter().any(|test| test.hatpaks) {
         let (fish, snake) = (fs::read(built("fish"))?, fs::read(built("snake"))?);
-        internet::add_files(hatpak::for_tests(&fish, &snake)?);
+        let mut files = hatpak::for_tests(&fish, &snake)?;
+        // That one needs Qt.
+        if tests.iter().any(|test| test.name == "lxqt-gottet") {
+            files.push(hatpak::own_for_tests("gottet")?);
+        }
+        internet::add_files(files);
     }
     let isos = tests
         .iter()
