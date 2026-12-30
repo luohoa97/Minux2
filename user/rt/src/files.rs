@@ -613,7 +613,8 @@ impl Buffer {
 }
 
 /// Copies memory in a way that the compiler knows nothing about, because another
-/// program may change it meanwhile.
+/// program may change it meanwhile. Eight bytes at once, because an emulated CPU takes as long
+/// for each as for one.
 ///
 /// # Safety
 /// Both must be valid for that many bytes, and not overlap.
@@ -622,8 +623,11 @@ pub unsafe fn copy(from: *const u8, to: *mut u8, length: usize) {
     // clear, as it always is between instructions of Rust code.
     unsafe {
         asm!(
+            "rep movsq",
+            "mov ecx, {rest:e}",
             "rep movsb",
-            inout("rcx") length => _,
+            rest = in(reg) length % 8,
+            inout("rcx") length / 8 => _,
             inout("rsi") from => _,
             inout("rdi") to => _,
             options(nostack, preserves_flags),
