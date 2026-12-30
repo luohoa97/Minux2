@@ -503,7 +503,7 @@ The others only change what starts next, so type `reboot` when it suits you. `sy
 
 #### The image of KDE
 
-GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. To pass, it has to draw the desktop, and nothing may crash (`cargo xtask check FILE.tar`). It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
 
 - **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
 - **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
