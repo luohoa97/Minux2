@@ -1,6 +1,6 @@
 //! Makes `.hatpak` files, and repositories with them. `user/hatpak/core` says what is in both.
 
-use crate::{Entry, Result, entries, keys, lxqt, now_number, programs, root};
+use crate::{Entry, Result, entries, kde, keys, lxqt, now_number, programs, root};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hatpak_core::{
     About, BLOCK, CONTENTS, Item, LIST, List, NEEDS, SIGNATURE, Signed, header, to_hex,
@@ -393,7 +393,8 @@ const TITLE: &str = "Programs for Minux";
 /// Those of our own programs that a directory doesn't have yet, with their versions. A new
 /// one needs a new version.
 fn missing(directory: &Path) -> Result<Vec<(&'static str, String)>> {
-    let mut all = programs::hatpaks().collect::<Result<Vec<_>>>()?;
+    let all = programs::hatpaks().chain(kde::programs::hatpaks());
+    let mut all = all.collect::<Result<Vec<_>>>()?;
     all.retain(|(name, version)| !directory.join(format!("{name}-{version}.hatpak")).exists());
     Ok(all)
 }
@@ -404,7 +405,7 @@ pub fn prepare(directory: &Path, prepared: &Path) -> Result<()> {
     fs::create_dir_all(prepared)?;
     let mut result = Ok(());
     for (name, version) in missing(directory)? {
-        let files = match lxqt::hatpak(name) {
+        let files = match built(name) {
             Ok(files) => files,
             Err(why) => {
                 result = Err(format!("{name} {version}: {why}").into());
@@ -469,7 +470,7 @@ pub fn publish(
         );
         let files = match prepared {
             Some(file) => read_prepared(&fs::read(file)?, name, &version)?,
-            None => lxqt::hatpak(name)?,
+            None => built(name)?,
         };
         fs::write(
             directory.join(format!("{name}-{version}-source.txt")),
@@ -480,6 +481,14 @@ pub fn publish(
         println!("{}", path.display());
     }
     repository(directory, key, TITLE, elsewhere)
+}
+
+/// What goes into the `.hatpak` of one of our own programs.
+fn built(name: &str) -> Result<Vec<Entry>> {
+    match kde::programs::hatpak(name)? {
+        Some(files) => Ok(files),
+        None => lxqt::hatpak(name),
+    }
 }
 
 /// The last commit, if it's what gets built and everyone can get it.
@@ -504,7 +513,7 @@ fn commit() -> Result<String> {
 
 /// One of [our own programs](publish), as if it was from the good repository of [`for_tests`].
 pub fn own_for_tests(name: &str) -> Result<(String, Vec<u8>)> {
-    let mut files = lxqt::hatpak(name)?;
+    let mut files = built(name)?;
     let about = about_in(&files)?;
     let about = About::parse(&about)?;
     let text = format!(

@@ -6,6 +6,7 @@
 //! like the root of a system, where the next one finds it.
 
 mod packages;
+pub mod programs;
 
 use crate::{
     Entry, Result, download, entries,
@@ -135,7 +136,7 @@ const SHARED: &[&str] = &[
 /// Builds the terminal for another desktop. Returns the program, what goes to `/usr`, and what
 /// goes to `/etc`.
 pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
-    let place = prebuilt::get(&prebuilt::KDE, || build(Some(KONSOLE)))?;
+    let place = prebuilt::get(&prebuilt::KDE, || Ok(build(Some(KONSOLE))?.place))?;
     let prefix = place.join("root/usr");
     let program = place.join(KONSOLE).with_extension("stripped");
     qt::strip(&prefix.join("bin").join(KONSOLE), &program)?;
@@ -185,7 +186,7 @@ pub fn konsole() -> Result<(PathBuf, Vec<Entry>, Vec<Entry>)> {
 /// Builds what is missing.
 pub fn parts() -> Result<Parts> {
     let ours = root().join("user/kde");
-    let place = prebuilt::get(&prebuilt::KDE, || build(None))?;
+    let place = prebuilt::get(&prebuilt::KDE, || Ok(build(None)?.place))?;
     let tree = place.join("root");
     let prefix = tree.join("usr");
     let strip = |name: &'static str| -> Result<_> {
@@ -273,7 +274,7 @@ const MIME_TYPES: &str = "mime-types.xml";
 
 /// Builds everything here, and says what of it images need.
 pub fn contents() -> Result<prebuilt::Contents> {
-    let place = build(None)?;
+    let place = build(None)?.place;
     let shared = SHARED.iter().map(|name| format!("root/usr/share/{name}"));
     let mut files: Vec<_> = shared.filter(|path| place.join(path).exists()).collect();
     files.extend(["root/usr/lib/qml", "root/etc/xdg/menus", MIME_TYPES].map(str::to_owned));
@@ -303,9 +304,8 @@ struct Build {
     keys: BTreeMap<&'static str, String>,
 }
 
-/// Builds and installs all packages, or those up to `last`. Returns the directory with
-/// everything.
-fn build(last: Option<&str>) -> Result<PathBuf> {
+/// Builds and installs all packages of the desktop, or those up to `last`.
+fn build(last: Option<&str>) -> Result<Build> {
     let end = PACKAGES
         .iter()
         .position(|package| Some(package.name) == last);
@@ -316,16 +316,17 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
     // Beside the Qt that it was built with.
     let place = tools.qt.with_file_name("kde");
     let tree = place.join("root");
+    let patches = root().join("user/kde/patches");
     let mut keys = BTreeMap::new();
     // The tools for this computer have one of KWin's, so its sources are always needed.
     let kwin = PACKAGES[packages.len()..]
         .iter()
         .filter(|package| package.name == "kwin");
     for package in packages.iter().chain(kwin).chain(SOURCES) {
-        keys.insert(package.name, source(&sources, package)?);
+        keys.insert(package.name, source(&sources, &patches, package)?);
     }
     let all_keys: String = keys.values().map(String::as_str).collect();
-    let settings = settings(&tools, &place, &glue);
+    let settings = settings(&tools, &place, &tree, &glue);
     let mut build = Build {
         tools,
         sources,
@@ -387,7 +388,7 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
                 .tools
                 .install(&build.place.join(package), &build.tree)?;
         }
-        return Ok(build.place);
+        return Ok(build);
     }
 
     build.host_tools()?;
@@ -417,13 +418,14 @@ fn build(last: Option<&str>) -> Result<PathBuf> {
         build.package(package, SHELL, &[find.as_str(), &all_keys].concat())?;
     }
     fs::write(done, state)?;
-    Ok(build.place)
+    Ok(build)
 }
 
-/// What CMake has to know for every package, without the `-D`.
-fn settings(tools: &Tools, place: &Path, glue: &Path) -> Vec<String> {
+/// What CMake has to know for every package, without the `-D`. `place` has the programs for
+/// this computer.
+fn settings(tools: &Tools, place: &Path, tree: &Path, glue: &Path) -> Vec<String> {
     let mut settings: Vec<_> = SETTINGS.iter().map(|&setting| setting.to_owned()).collect();
-    let prefixes = format!("{};{}", place.join("root/usr").display(), glue.display());
+    let prefixes = format!("{};{}", tree.join("usr").display(), glue.display());
     for name in [
         "CMAKE_PREFIX_PATH",
         "CMAKE_FIND_ROOT_PATH",
@@ -579,12 +581,9 @@ fn describe_wayland(tools: &Tools, directory: &Path) -> Result<()> {
 /// Downloads a package and changes what its patch says, unless that's done. Returns what
 /// tells this version of it from others. Another patch only gives the files that it
 /// changes a new time.
-fn source(sources: &Path, package: &Package) -> Result<String> {
+fn source(sources: &Path, patches: &Path, package: &Package) -> Result<String> {
     let name = package.name;
-    let patch = root()
-        .join("user/kde/patches")
-        .join(name)
-        .with_extension("patch");
+    let patch = patches.join(name).with_extension("patch");
     let key = package.sha256.to_owned();
     let directory = sources.join(name);
     let done = sources.join(format!("{name}.done"));

@@ -59,6 +59,18 @@ pub fn run(
     Ok(())
 }
 
+/// Builds the recipes of these libraries, and returns the directory of each that has what
+/// others need of it, as in `/usr`.
+pub fn libraries(names: &[&str]) -> Result<Vec<PathBuf>> {
+    let names: Vec<_> = names.iter().map(|&name| name.to_owned()).collect();
+    run(&names, None, None, None)?;
+    let all = root().join("target/recipes");
+    Ok(names
+        .iter()
+        .map(|name| all.join(name).join("root/usr"))
+        .collect())
+}
+
 /// Puts what the recipes install into one directory, which an image gets as its `/usr`.
 fn collect<'a>(
     builder: &Builder,

@@ -1,0 +1,13 @@
+# Numbers with a floating point and any precision, for KCalc. The system gets nothing of it.
+version = "4.2.2"
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING.LESSER"]
+
+[source]
+urls = ["http://archive.ubuntu.com/ubuntu/pool/main/m/mpfr4/mpfr4_{version}.orig.tar.xz"]
+sha256 = "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01"
+
+[build]
+with = "configure"
+depends = ["gmp"]
+options = ["--disable-shared"]

@@ -2827,6 +2827,114 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // KDE's own programs from their hatpaks. A double click hands them that one file, and for one
+    // that nothing opens, KDE asks.
+    Test {
+        name: "kde-programs",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        own_hatpaks: &["kcalc", "kate", "gwenview"],
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k c a l c dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type kcalc to start it"),
+            Keys(
+                "c l e a r semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash k a t e dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type kate to start it"),
+            Keys(
+                "c l e a r semicolon spc h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash g w e n v i e w dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Type gwenview to start it"),
+            Keys("c l e a r semicolon spc k c a l c ret"),
+            Pixel(400, 624, 0xef_f0_f1),
+            Keys("6 asterisk 7 ret"),
+            Pause(1000),
+            Keys("ctrl-q"),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "c l e a r semicolon spc e c h o spc h i spc shift-dot spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc c p spc slash u s r slash s h a r e slash n e t s u r f slash n e t s u r f dot p n g spc shift-d e s k t o p slash p dot p n g ret",
+            ),
+            // Plasma looks for new files about once a second.
+            Pause(4000),
+            // The new text, on the desktop beside the terminal.
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started kate"),
+            Pixel(640, 500, 0xff_ff_ff),
+            Pause(1000),
+            Keys("o h spc ctrl-s"),
+            Pause(2000),
+            Keys("ctrl-q"),
+            Log("launcher: kate ended"),
+            Point(640, 600),
+            Button(true),
+            Button(false),
+            Keys(
+                "c l e a r semicolon spc c a t spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc r m spc shift-d e s k t o p slash 6 7 dot t x t semicolon spc p r i n t f spc apostrophe backslash 0 apostrophe spc shift-dot spc shift-d e s k t o p slash a dot z z z ret",
+            ),
+            Konsole(133, 137, "oh hi\n"),
+            Pause(4000),
+            // KDE's own question for what nobody opens.
+            Point(57, 40),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Pixel(640, 400, 0xff_ff_ff),
+            Keys("esc"),
+            Pixel(640, 400, 0x23_26_27),
+            // Dolphin, and in there the desktop with the picture, which comes second.
+            Point(139, 769),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(700, 400, 0xff_ff_ff),
+            Pause(3000),
+            Point(315, 249),
+            Button(true),
+            Button(false),
+            Pause(4000),
+            Point(628, 220),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            Log("launcher: started gwenview"),
+            // NetSurf's logo.
+            Pixel(500, 360, 0x3f_6e_ff),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "kde-hatpak",
         options: WESTON_OPTIONS,
@@ -5914,18 +6022,22 @@ fn main() -> ExitCode {
             gpu,
             no_build,
             installed,
+            with,
+            memory,
         } => {
             if no_build {
                 prebuilt::use_last();
             }
+            let hardware = (cores, gpu, memory);
             match what {
-                what if installed => run_installed(&what, (cores, gpu)),
-                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+                what if installed => run_installed(&what, hardware),
                 What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                    run_desktop(&mode, (cores, gpu))
+                    run_desktop(&mode, &with, hardware)
                 }
-                What::Mode(mode) => run(&mode, (cores, gpu)),
-                What::Image(file) => run_distro(&file, (cores, gpu)),
+                _ if !with.is_empty() => Err("--with only works for kde, lxqt and gtk".into()),
+                What::Mode(Mode::Qt) => run_qt(hardware),
+                What::Mode(mode) => run(&mode, hardware),
+                What::Image(file) => run_distro(&file, hardware),
             }
         }
         Task::Base => base(),
@@ -6017,9 +6129,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// How many CPUs Minux gets, if someone chose that, and whether it can draw on this
-/// computer's GPU.
-type Hardware = (Option<usize>, bool);
+/// How many CPUs Minux gets, if someone chose that, whether it can draw on this
+/// computer's GPU, and its memory in GB.
+type Hardware = (Option<usize>, bool, u32);
 
 /// How many CPUs people get: some, but never more than the computer has.
 fn usual_cores() -> usize {
@@ -6228,8 +6340,8 @@ fn run_qt(hardware: Hardware) -> Result<()> {
 }
 
 /// LXQt or KDE in place of Weston, or LXQt with the programs that use GTK 4.
-fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
-    let system = desktop(mode)?;
+fn run_desktop(mode: &Mode, with: &[PathBuf], hardware: Hardware) -> Result<()> {
+    let system = desktop(mode, with)?;
     let title = format!("{} from {}", system.name(), now()?);
     let offer = new_version(WESTON_OPTIONS, system, &title)?.from_here();
     let (image, options) = disk_name(mode);
@@ -6281,12 +6393,12 @@ const KDE_IMAGE: &str = "ghcr.io/luohoa97/minux-kde:latest";
 
 /// Makes an image of the same system that `run` starts.
 fn pack_desktop(mode: &Mode, file: &Path) -> Result<()> {
-    let tree = desktop(mode)?.into_tree(distro::DEFAULT_SERVICES);
+    let tree = desktop(mode, &[])?.into_tree(distro::DEFAULT_SERVICES);
     oci::write(file, "localhost/minux:latest", &[oci::layer(&tree)?])
 }
 
-/// All of a system with LXQt or KDE.
-fn desktop(mode: &Mode) -> Result<Distro> {
+/// All of a system with LXQt or KDE. `with` are directories with more programs.
+fn desktop(mode: &Mode, with: &[PathBuf]) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
     let (name, services, desktop) = match mode {
@@ -6297,6 +6409,9 @@ fn desktop(mode: &Mode) -> Result<Distro> {
     desktop.add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
         gtk::add_to_usr(&mut usr)?;
+    }
+    for directory in with {
+        add_directory(&mut usr, directory)?;
     }
     let release = usr.iter_mut().find(|entry| entry.path == "lib/os-release");
     if let Some(text) = release.and_then(|entry| entry.contents.as_mut()) {
@@ -6324,6 +6439,26 @@ fn add_program(usr: &mut Vec<Entry>, name: &str, program: PathBuf, needs: &str) 
     Ok(())
 }
 
+/// Puts everything from a directory in `/usr`, which has `bin`, `share/needs` and so on, as
+/// in a hatpak. It can't replace anything.
+fn add_directory(usr: &mut Vec<Entry>, directory: &Path) -> Result<()> {
+    let show = directory.display();
+    let new = entries(directory).map_err(|why| format!("{show}: {why}"))?;
+    if !new.iter().any(|entry| entry.path.starts_with("bin/")) {
+        return Err(format!("{show} has no directory `bin` with a program").into());
+    }
+    let places = |entry: &Entry| ["bin", "share"].contains(&entry.path.split('/').next().unwrap());
+    for entry in new.into_iter().filter(places) {
+        match usr.iter().find(|other| other.path == entry.path) {
+            None => usr.push(entry),
+            // Both have this directory.
+            Some(other) if other.contents.is_none() && entry.contents.is_none() => {}
+            Some(_) => return Err(format!("{show}: Minux already has {}", entry.path).into()),
+        }
+    }
+    Ok(())
+}
+
 /// Each distro has its own disk, because the settings on it are for that one.
 fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
@@ -6336,7 +6471,7 @@ fn start(
     versions: usize,
     options: &str,
     disk: &Path,
-    (cores, gpu): Hardware,
+    (cores, gpu, memory): Hardware,
 ) -> Result<()> {
     // Easton and the shell without windows draw to the bootloader's picture, which is
     // smaller with a card for virtual machines.
@@ -6350,7 +6485,7 @@ fn start(
     }
     let mut qemu = qemu(
         None,
-        MEMORY,
+        &format!("{memory}G"),
         cores.unwrap_or_else(usual_cores),
         true,
         match has_desktop {
