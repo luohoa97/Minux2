@@ -6,11 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+abi = { path = "../abi" }
 blake2 = "0.10"
 build-c = { path = "../user/build-c" }
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
 commands = { path = "../user/commands", features = ["completions"] }
+elf = { path = "../elf" }
 ext2 = { path = "../user/ext2" }
 internet = { path = "internet" }
 fatfs = { version = "0.3", default-features = false, features = ["alloc", "std"] }
