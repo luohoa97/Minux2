@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 accounts-protocol = { path = "../../accounts/protocol" }
+bus-core = { path = "../../bus/core" }
 start-page = { path = "../../rt/start" }
 
 [lints]

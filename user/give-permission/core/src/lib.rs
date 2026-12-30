@@ -12,6 +12,7 @@ mod question;
 mod record;
 #[cfg(test)]
 mod tests;
+pub mod window;
 
 pub use action::question_about;
 pub use program::{Program, parse};

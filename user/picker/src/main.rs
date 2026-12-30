@@ -2,14 +2,13 @@
 //! The program gets that one file, and learns nothing about any other. See [`rt::picker`].
 //!
 //! It shows one window at a time. Without one, it only waits for calls. If the service list
-//! gives it the bus, the desktop draws that window, see [`desktop`]. Otherwise, it draws one.
+//! gives it the bus, the desktop draws that window, see [`desktop_window`]. Otherwise, it draws one.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
-mod desktop;
 mod home;
 mod programs;
 
@@ -21,11 +20,15 @@ use core::{
     ffi::{CStr, c_char, c_int},
     num::NonZeroU32,
 };
-use desktop::Desktop;
+use desktop_window::Desktop;
 use home::{Home, Old};
 use libwayland as _;
 use minux_libc::{compositor::use_compositor, files};
-use picker_core::{Dialog, desktop::Outcome, directory_of};
+use picker_core::{
+    Dialog,
+    desktop::{NAME as DESKTOP, Outcome, read, show},
+    directory_of,
+};
 use pixman as _;
 use programs::{Answer, FOR_PORTAL, Programs};
 use rt::{
@@ -117,7 +120,7 @@ fn run() -> Result<(), Error> {
     // SAFETY: nothing called a C function yet, and there is one thread.
     unsafe { minux_libc::init(SPACE, MEMORY, print) }?;
     let mut desktop = match capability(BUS) {
-        Ok(bus) => Some(Desktop::connect(Endpoint(bus), MEMORY)?),
+        Ok(bus) => Some(Desktop::connect(DESKTOP, Endpoint(bus), MEMORY)?),
         Err(_) => {
             use_compositor(look_up("compositor").map_err(|_| Error::BadArgument)?);
             for (path, contents) in weston_toolkit::FILES {
@@ -171,7 +174,8 @@ fn ask_desktop(desktop: &mut Desktop) -> Result<(), Error> {
         if with(|picker| picker.dialog.is_none()) {
             return desktop.close();
         }
-        let answer = match desktop.answer(home)? {
+        let answer = desktop.answer()?;
+        let answer = match answer.map(|answer| read(&answer, home)) {
             None => continue,
             Some(Outcome::Picked(path)) => match with(|picker| picker.finish(path)) {
                 Ok(()) => return Ok(()),
@@ -416,7 +420,7 @@ impl Picker {
 
     fn show_in(&self, desktop: &mut Desktop, home: &str) -> Result<(), Error> {
         match &self.dialog {
-            Some((dialog, _)) => desktop.show(dialog, home),
+            Some((dialog, _)) => desktop.show(|number| show(dialog, home, number)),
             None => Ok(()),
         }
     }

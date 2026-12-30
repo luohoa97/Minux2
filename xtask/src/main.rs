@@ -1446,7 +1446,7 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
-        // Removing someone takes the user's password, typed into the prompt.
+        // Removing someone takes a yes in the prompt, or the user's password if there is one.
         name: "accounts-confirm-run",
         slow: true,
         options: WESTON_OPTIONS,
@@ -1464,6 +1464,15 @@ const TESTS: &[Test] = &[
             Terminal(489, 159, "The same again: _"),
             Keys("ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
+            Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
+            // The buttons work after a moment.
+            Pause(4000),
+            Keys("esc"),
+            Terminal(
+                489,
+                159,
+                "user: you didn't allow that, so nothing changed\n",
+            ),
             Keys("c l e a r semicolon spc u s e r spc p a s s w o r d ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("h i 1 ret"),
@@ -1471,21 +1480,13 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Terminal(489, 159, "The same again:\n  @minux  > _"),
             Keys("c l e a r semicolon spc u s e r spc r e m o v e spc b o b ret"),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("esc"),
-            Terminal(
-                489,
-                159,
-                "user: you didn't allow that, so nothing changed\n",
-            ),
+            Terminal(489, 159, "Your password: _"),
+            Keys("n o ret"),
+            Log("accounts: wrong password for me"),
             Keys(
                 "c l e a r semicolon spc u s e r spc r e m o v e spc b o b semicolon spc u s e r ret",
             ),
-            Pixel(678, 493, 0x1a_1a_1a),
-            Keys("n o ret"),
-            Log("accounts: wrong password for me"),
-            // It starts over with an empty field.
-            Pause(1000),
+            Terminal(489, 159, "Your password: _"),
             Keys("h i 1 ret"),
             Terminal(
                 489,
@@ -2611,16 +2612,18 @@ const TESTS: &[Test] = &[
                 137,
                 "nobody types for you\nrunCommand: ServiceUnknown\nsendText: ServiceUnknown\nconnectToEIS: UnknownObject\nWatchKeyboard: AccessDenied\nnobody types for you\n",
             ),
-            // A question covers everything, and takes the keys. Escape is no answer.
+            // KDE asks, over everything, and takes the keys once it is ready. Escape is no answer.
             Keys(
                 "m k d i r spc shift-d semicolon spc e c h o spc y e s spc shift-dot spc shift-d slash l semicolon spc c a t spc slash u s r slash b i n slash c a t spc shift-dot spc c a t semicolon spc e c h o spc apostrophe d i r e c t o r y spc shift-grave_accent slash shift-d apostrophe spc shift-dot spc c a t dot n e e d s ret",
             ),
             Keys("c l e a r semicolon spc dot slash c a t spc shift-d slash l ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("esc"),
             Konsole(133, 137, "cat: D/l: Permission denied\n"),
             Keys("up ret"),
-            Pixel(678, 458, 0x1a_1a_1a),
+            Pixel(520, 440, 0xff_ff_ff),
+            Pause(2000),
             Keys("tab ret"),
             Konsole(133, 137, "yes\n"),
             // System Settings, which opens with its first page.

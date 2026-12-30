@@ -3,5 +3,5 @@ program user
 console
 memory
 accounts
-# Before it removes someone, the system asks the user.
+# Before it removes someone, the system asks a user without a password.
 confirm
