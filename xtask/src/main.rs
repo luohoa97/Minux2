@@ -5561,21 +5561,25 @@ fn main() -> ExitCode {
         Task::Run {
             what,
             gpu,
-            no_build: true,
-        } => run_last(&what, (cores, gpu)),
-        Task::Run { what, gpu, .. } => match what {
-            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                run_desktop(&mode, (cores, gpu))
+            no_build,
+        } => {
+            if no_build {
+                prebuilt::use_last();
             }
-            What::Image(file) => run_distro(&file, (cores, gpu)),
-        },
+            match what {
+                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                    run_desktop(&mode, (cores, gpu))
+                }
+                What::Image(file) => run_distro(&file, (cores, gpu)),
+            }
+        }
         Task::Base => base(),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
@@ -5871,30 +5875,6 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     let (system, versions, options) = distro_image(file, "")?;
     let disk = root().join(format!("disk-{}.img", distro_name(file)?));
     start(&system, versions, options, &disk, hardware)
-}
-
-/// Starts what is there from the last time.
-fn run_last(what: &What, hardware: Hardware) -> Result<()> {
-    let What::Mode(mode) = what else {
-        return Err("--no-build is only for what's built here, not for distros".into());
-    };
-    let (name, options) = match mode {
-        Mode::Weston => ("minux", WESTON_OPTIONS),
-        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
-        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
-        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
-        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
-        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
-        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
-        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
-        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
-        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
-    };
-    let system = root().join(format!("target/images/{name}.img"));
-    if !system.exists() {
-        return Err("this wasn't built yet, so run it once without --no-build".into());
-    }
-    start(&system, 1, options, &root().join("disk.img"), hardware)
 }
 
 fn start(
