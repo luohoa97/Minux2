@@ -6,9 +6,12 @@ use alloc::{format, string::String};
 /// What the window shows, in the same form as [`question`](crate::question). The name has only
 /// plain letters, see [`Action::from_words`].
 pub fn question_about(action: Action) -> String {
-    let name = action.name.as_str();
-    let has = |flag| action.flags & flag != 0;
-    let (title, warning, lines) = if action.what == REMOVE {
+    let (name, what, flags) = match &action {
+        Action::User { name, what, flags } => (name.as_str(), *what, *flags),
+        Action::Program { name, installs } => return about_program(name.as_str(), *installs),
+    };
+    let has = |flag| flags & flag != 0;
+    let (title, warning, lines) = if what == REMOVE {
         let title = format!("Remove the user {name}?");
         match has(flags::WITH_HOME) {
             true => (
@@ -29,4 +32,18 @@ pub fn question_about(action: Action) -> String {
         (format!("Add the user {name}?"), "", lines)
     };
     format!("{title}\nThis changes who can use this computer\n{warning}\n{lines}")
+}
+
+fn about_program(name: &str, installs: bool) -> String {
+    let (what, line) = match installs {
+        true => (
+            "Install",
+            "Add it for every user. Each still decides what it may do",
+        ),
+        false => (
+            "Remove",
+            "Take it from every user. What they saved with it stays",
+        ),
+    };
+    format!("{what} {name} for everyone?\nThis changes the programs of all users\n\n{line}")
 }

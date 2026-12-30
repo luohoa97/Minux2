@@ -11,6 +11,7 @@ directory /etc/fonts
 # of those: the programs that `hatpak` installed, and a cache.
 directory ~
 directory ~/.local/hatpak read
+directory /var/lib/hatpak read
 directory ~/.cache/dolphin
 # The same trash as Plasma's.
 directory ~/.local/share/Trash

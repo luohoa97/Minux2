@@ -98,8 +98,8 @@ fn own_home() -> Option<Name> {
     (home.parent().get() == homes).then_some(home)
 }
 
-/// A program that `hatpak` installed. Only that writes to where these are, because no program
-/// can ask for hidden directories.
+/// A program that `hatpak` installed, for the user or for everyone. Only that writes to where
+/// these are, because no program can ask for hidden directories, or for any outside the home.
 #[derive(Clone)]
 pub struct Hatpak {
     pub identity: Identity,
@@ -115,16 +115,20 @@ pub struct Hatpak {
 impl Hatpak {
     pub const APP: &str = APP;
 
-    /// The directory with the names of installed programs.
-    fn place() -> Option<Name> {
-        let place = own_home()?.join(hatpak_core::DIRECTORY.as_bytes());
-        place.ok()?.join(PROGRAMS.as_bytes()).ok()
+    /// Where programs are: first the user's own, then those for everyone.
+    fn places() -> impl Iterator<Item = Name> {
+        let own = || own_home()?.join(hatpak_core::DIRECTORY.as_bytes()).ok();
+        let for_everyone = Name::new(hatpak_core::FOR_EVERYONE.as_bytes()).ok();
+        [own(), for_everyone].into_iter().flatten()
     }
 
-    /// Where a program with this name would be.
-    pub fn path(name: &str) -> Option<Name> {
-        let is_fine = hatpak_core::is_name(name);
-        is_fine.then(|| Self::place()?.join(name.as_bytes()).ok())?
+    /// Where a program with this name could be.
+    pub fn paths(name: &str) -> impl Iterator<Item = Name> {
+        let places = Self::places().filter(|_| hatpak_core::is_name(name));
+        places.filter_map(|place| {
+            let programs = place.join(PROGRAMS.as_bytes()).ok()?;
+            programs.join(name.as_bytes()).ok()
+        })
     }
 
     /// Whether this is one. Then `read` has to return the text of the file.
@@ -132,9 +136,10 @@ impl Hatpak {
         path: &Name,
         read: impl FnOnce() -> Result<Rc<Vec<u8>>, i32>,
     ) -> Result<Option<Self>, i32> {
-        let Some(name) = Self::place().and_then(|place| {
-            let name = str::from_utf8(path.inside(&place)?).ok()?;
-            hatpak_core::is_name(name).then(|| String::from(name))
+        let Some((place, name)) = Self::places().find_map(|place| {
+            let programs = place.join(PROGRAMS.as_bytes()).ok()?;
+            let name = str::from_utf8(path.inside(&programs)?).ok()?;
+            hatpak_core::is_name(name).then(|| (place, String::from(name)))
         }) else {
             return Ok(None);
         };
@@ -143,7 +148,6 @@ impl Hatpak {
         let installed = installed.and_then(|text| Installed::parse(&name, text));
         let installed = installed.ok_or(ENOEXEC)?;
         let paths = || {
-            let place = own_home()?.join(hatpak_core::DIRECTORY.as_bytes()).ok()?;
             let inside = alloc::format!("{VERSIONS}/{}", installed.files());
             let files = place.join(inside.as_bytes()).ok()?;
             let program = files.join(alloc::format!("bin/{name}").as_bytes()).ok()?;

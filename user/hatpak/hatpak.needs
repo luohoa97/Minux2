@@ -8,6 +8,13 @@ directory /etc/certificates
 directory /etc/hatpak
 # Installed programs, and what menus show of them.
 directory ~/.local/hatpak
+# Those for everyone. It can only see them, and asks a service to change them, which insists on a
+# yes from the user.
+directory /var/lib/hatpak read
+hatpaks
+# How the user says that: with their password, or to the system if they have none.
+accounts
+confirm
 # Only to see which names the system uses.
 directory /usr/bin
 arguments hatpak: text read

@@ -1,7 +1,10 @@
-//! Installs programs for the user, from `.hatpak` files and from repositories with those.
+//! Installs programs, from `.hatpak` files and from repositories with those.
 //! `hatpak-core` explains both.
 //!
-//! This only puts files into the user's own directory. An installed program is still a
+//! Those for the user themselves go into the user's own directory. For everyone else's, this asks
+//! a service, which is this same program with an argument from init, see `hatpak_core::everyone`.
+//!
+//! This only puts files there. An installed program is still a
 //! download: it starts with a window or the terminal and a directory of its own, and has to
 //! ask for more, see `rt::permissions`. So installing one asks for no permissions, and this
 //! command couldn't give any.
@@ -15,7 +18,9 @@
 
 extern crate alloc;
 
+mod everyone;
 mod files;
+mod service;
 mod store;
 mod unpack;
 mod web;
@@ -26,7 +31,9 @@ use alloc::{
     vec::Vec,
 };
 use commands::{Hatpak, HatpakAction, RemoteAction};
+use core::cell::RefCell;
 use core::ffi::{CStr, c_char, c_int, c_void};
+use everyone::Everyone;
 use files::{Result, exists};
 use hatpak_core::{
     About, Installed, Item, List, Remote, entry, is_name, name_for, repository_url, to_hex,
@@ -55,7 +62,11 @@ unsafe extern "C" {
     fn read(file: c_int, to: *mut c_void, size: usize) -> isize;
 }
 
-fn main(_: usize) -> u64 {
+fn main(argument: usize) -> u64 {
+    // Only init says that.
+    if argument == 1 {
+        return service::serve();
+    }
     // SAFETY: nothing else ran yet, and there is one thread.
     let Ok((mut results, mut problems)) = (unsafe { text::start() }) else {
         return 2;
@@ -68,11 +79,11 @@ fn main(_: usize) -> u64 {
         Ok(Hatpak { action }) => action,
         Err(code) => return code,
     };
-    let result = Store::new(&home()).and_then(|store| {
+    let result = Store::own(&home()).and_then(|store| {
         let command = Command {
             store,
-            results,
-            problems,
+            output: Output::Terminal { results, problems },
+            everyone: Some(Everyone::new()),
             asks: !matches!(action, HatpakAction::Install { yes: true, .. }),
         };
         command.run(&action)
@@ -98,11 +109,41 @@ fn home() -> String {
     }
 }
 
+enum Output {
+    Terminal {
+        results: Text,
+        problems: Text,
+    },
+    /// The service keeps it for whoever asked.
+    Kept(RefCell<String>),
+}
+
 struct Command {
     store: Store,
-    results: Text,
-    problems: Text,
+    output: Output,
+    /// Nothing in the service, which is about those itself.
+    everyone: Option<Everyone>,
     asks: bool,
+}
+
+/// Who should have a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// The user didn't say.
+    Unsaid,
+    Me,
+    Everyone,
+}
+
+impl For {
+    fn new(user: bool, system: bool) -> Result<Self> {
+        match (user, system) {
+            (true, true) => Err("choose one of --user and --system".into()),
+            (true, false) => Ok(Self::Me),
+            (false, true) => Ok(Self::Everyone),
+            (false, false) => Ok(Self::Unsaid),
+        }
+    }
 }
 
 impl Command {
@@ -111,14 +152,25 @@ impl Command {
         match action {
             HatpakAction::Install {
                 what,
-                program: Some(program),
+                program,
+                user,
+                system,
                 ..
-            } => self.install_from(what, program),
-            HatpakAction::Install { what, .. } => self.install(what),
+            } => {
+                let whom = For::new(*user, *system)?;
+                match program {
+                    Some(program) => self.install_from(what, program, whom),
+                    None => self.install(what, whom),
+                }
+            }
             HatpakAction::Show { icon: true, file } => self.show_icon(file),
             HatpakAction::Show { icon: false, file } => self.show(file),
             HatpakAction::Update { names } => self.update(names.as_slice()),
-            HatpakAction::Remove { names } => self.remove(names.as_slice()),
+            HatpakAction::Remove {
+                names,
+                user,
+                system,
+            } => self.remove(names.as_slice(), For::new(*user, *system)?),
             HatpakAction::List => self.list(),
             HatpakAction::Find { word, from, saved } => {
                 self.find(word.unwrap_or_default(), *from, *saved)
@@ -136,15 +188,30 @@ impl Command {
     }
 
     fn say(&self, text: &str) {
-        // It has nothing to do if nobody reads that.
-        let _ = self.results.print(text.as_bytes());
+        match &self.output {
+            // It has nothing to do if nobody reads that.
+            Output::Terminal { results, .. } => drop(results.print(text.as_bytes())),
+            Output::Kept(kept) => kept.borrow_mut().push_str(text),
+        }
     }
 
     fn complain(&self, text: &str) {
-        let _ = self.problems.print(format!("hatpak: {text}\n").as_bytes());
+        let text = format!("hatpak: {text}\n");
+        match &self.output {
+            Output::Terminal { problems, .. } => drop(problems.print(text.as_bytes())),
+            Output::Kept(kept) => kept.borrow_mut().push_str(&text),
+        }
     }
 
-    fn install(&self, what: &str) -> Result<bool> {
+    /// Where questions go. The service has nobody to ask.
+    fn problems(&self) -> Result<Text> {
+        match self.output {
+            Output::Terminal { problems, .. } => Ok(problems),
+            Output::Kept(_) => Err("there is no terminal".into()),
+        }
+    }
+
+    fn install(&self, what: &str, whom: For) -> Result<bool> {
         let answer = match what {
             "redox" => "no\n",
             "systemd" => "we talked about this\n",
@@ -155,13 +222,17 @@ impl Command {
             return Ok(false);
         }
         self.store.clean_up()?;
+        let is_file = what.contains('/') || what.ends_with(".hatpak");
+        if is_file && whom == For::Everyone {
+            return Err(NOT_FOR_EVERYONE.into());
+        }
         if what.starts_with("https://") {
             return self.download(what, MAX_SIZE, |package| self.install_new(package, what));
         }
         if what.contains("://") {
             return Err(format!("{what}: only addresses with https:// are safe"));
         }
-        if what.contains('/') || what.ends_with(".hatpak") {
+        if is_file {
             return self.install_new(&Package::open(what)?, what);
         }
         if !is_name(what) {
@@ -174,7 +245,19 @@ impl Command {
             .collect();
         match found[..] {
             [] => Err(format!("none of your repositories has {what}")),
-            [(fetched, item)] => self.install_item(fetched, &item),
+            [(fetched, item)] => self.install_item(fetched, &item, whom),
+            _ if self.asks => {
+                self.say(&format!("More than one repository has {what}:\n\n"));
+                for (i, (fetched, _)) in found.iter().enumerate() {
+                    self.say(&format!("   {}) {}\n", i + 1, fetched.name));
+                }
+                let chosen = self.choose("Which one", found.len(), 0);
+                let Some((fetched, item)) = chosen.and_then(|i| found.get(i)) else {
+                    self.say("Installed nothing\n");
+                    return Ok(false);
+                };
+                self.install_item(fetched, item, whom)
+            }
             _ => {
                 self.complain(&format!("more than one repository has {what}. Choose one:"));
                 for (fetched, item) in found {
@@ -186,7 +269,7 @@ impl Command {
     }
 
     /// Installs a program from this repository, and doesn't ask the others.
-    fn install_from(&self, repository: &str, program: &str) -> Result<bool> {
+    fn install_from(&self, repository: &str, program: &str, whom: For) -> Result<bool> {
         self.store.clean_up()?;
         let text = self
             .find_remote(repository)?
@@ -197,16 +280,100 @@ impl Command {
         let item = list
             .find(program)
             .ok_or_else(|| format!("{repository} has no {program}"))?;
-        self.install_item(&fetched, item)
+        self.install_item(&fetched, item, whom)
     }
 
-    fn install_item(&self, fetched: &Fetched, item: &Item) -> Result<bool> {
+    fn install_item(&self, fetched: &Fetched, item: &Item, whom: For) -> Result<bool> {
+        if let Some(everyone) = &self.everyone {
+            match self.for_whom(everyone, fetched, item, whom)? {
+                Some(For::Everyone) => return self.install_for_everyone(everyone, fetched, item),
+                Some(_) => {}
+                None => return Ok(false),
+            }
+        }
         // The file has to be what the list says, so there's no need to have it for this.
         if self.is_installed(item.name, &fetched.key, item.number)? {
             return Ok(true);
         }
         let from = item.url(&fetched.url);
         self.download_item(fetched, item, |package| self.install_new(package, &from))
+    }
+
+    /// Asks the user who should have it, if there is something to choose. Nothing means that this
+    /// is done.
+    fn for_whom(
+        &self,
+        everyone: &Everyone,
+        fetched: &Fetched,
+        item: &Item,
+        whom: For,
+    ) -> Result<Option<For>> {
+        if whom != For::Unsaid {
+            return Ok(Some(whom));
+        }
+        let has_own = self.store.read(item.name)?.is_some();
+        let theirs = everyone.store.read(item.name).ok().flatten();
+        let theirs = theirs.and_then(|text| Some(Installed::parse(item.name, &text)?.key));
+        if !has_own && theirs == Some(fetched.key) {
+            let name = item.name;
+            self.say(&format!(
+                "Everyone has {name} already. For a copy of your own: hatpak install --user {name}\n"
+            ));
+            return Ok(None);
+        }
+        if !self.asks || has_own || everyone.place(fetched).is_none() || !everyone.may()? {
+            return Ok(Some(For::Me));
+        }
+        self.say(&format!(
+            "Who should have {}?\n\n   1) just you\n   2) everyone\n",
+            item.name
+        ));
+        Ok(match self.choose("Which one", 2, 1) {
+            Some(0) => Some(For::Me),
+            Some(_) => Some(For::Everyone),
+            None => {
+                self.say("Installed nothing\n");
+                None
+            }
+        })
+    }
+
+    fn install_for_everyone(
+        &self,
+        everyone: &Everyone,
+        fetched: &Fetched,
+        item: &Item,
+    ) -> Result<bool> {
+        let place = everyone.place(fetched).ok_or(NOT_FOR_EVERYONE)?;
+        let (worked, text) = everyone.install(place, item.name, self.problems()?, || {
+            self.say(&format!("Downloading {} for everyone\n", item.name));
+        })?;
+        self.pass_on(worked, &text);
+        Ok(worked)
+    }
+
+    /// Shows what the service said.
+    fn pass_on(&self, worked: bool, text: &str) {
+        match &self.output {
+            Output::Terminal { problems, .. } if !worked => drop(problems.print(text.as_bytes())),
+            _ => self.say(text),
+        }
+    }
+
+    /// Lets the user type a number from 1 on, and returns it from 0 on. Nothing else counts, but
+    /// only Enter is the default, where 0 means none.
+    fn choose(&self, question: &str, count: usize, default: usize) -> Option<usize> {
+        let hint = match default {
+            0 => String::new(),
+            default => format!(" [{default}]"),
+        };
+        self.say(&format!("\n{question} (0 to abort)? [0-{count}]{hint}: "));
+        let mut line = [0; 64];
+        let number = match read_line(&mut line) {
+            Some(b"") => default,
+            line => str::from_utf8(line?).ok()?.parse().ok()?,
+        };
+        number.checked_sub(1).filter(|i| *i < count)
     }
 
     /// The repository with this name or address. One that came with the system can always be
@@ -274,7 +441,8 @@ impl Command {
                     title: url,
                 })?;
             }
-            self.store.install(package, &unpacked)?;
+            self.store
+                .install(package, &unpacked, self.everyone.is_none())?;
             Ok(true)
         })();
         if !matches!(result, Ok(true)) {
@@ -398,16 +566,16 @@ impl Command {
     fn show_icon(&self, path: &str) -> Result<bool> {
         let shown = Package::open(path)?.show()?;
         let icon = shown.icon.ok_or_else(|| format!("{path} has no icon"))?;
-        Ok(self.results.print(&icon).is_ok())
+        match &self.output {
+            Output::Terminal { results, .. } => Ok(results.print(&icon).is_ok()),
+            Output::Kept(_) => Ok(false),
+        }
     }
 
     fn agrees(&self) -> bool {
         self.say("Install it? [y/N] ");
         let mut line = [0; 64];
-        // SAFETY: that's the size of the buffer.
-        let count = unsafe { read(0, line.as_mut_ptr().cast(), line.len()) };
-        let line = line.get(..count.max(0) as usize).unwrap_or(&[]);
-        matches!(line.trim_ascii(), b"y" | b"Y" | b"yes")
+        matches!(read_line(&mut line), Some(b"y" | b"Y" | b"yes"))
     }
 
     /// Downloads a `.hatpak`, and calls `f` with it.
@@ -481,10 +649,12 @@ impl Command {
     fn update(&self, names: &[&str]) -> Result<bool> {
         self.store.clean_up()?;
         let installed = self.store.names()?;
-        if let Some(unknown) = names
-            .iter()
-            .find(|name| installed.iter().all(|other| other != *name))
-        {
+        let everyone = self.everyone.as_ref();
+        let theirs = everyone.map_or_else(Vec::new, Everyone::names);
+        if let Some(unknown) = names.iter().find(|name| {
+            let mut all = installed.iter().chain(&theirs);
+            all.all(|other| other != *name)
+        }) {
             return Err(format!("{unknown} isn't installed"));
         }
         let is_meant = |name: &&String| names.is_empty() || names.contains(&name.as_str());
@@ -503,7 +673,7 @@ impl Command {
                 }
             }
         }
-        if names.is_empty() {
+        if names.is_empty() && everyone.is_some() {
             // The others have no updates, but maybe new programs for `find --saved`.
             for text in self.store.remotes()? {
                 let remote = Remote::parse(&text).expect("the store checked it");
@@ -512,7 +682,16 @@ impl Command {
                 }
             }
         }
-        if is_complete && updates == 0 {
+        // The service looks after those now and then by itself. This is for who can't wait.
+        if let Some(everyone) = everyone
+            && theirs.iter().any(|name| is_meant(&name))
+        {
+            let (worked, text) = everyone.update()?;
+            self.pass_on(worked, &text);
+            is_complete &= worked;
+            updates += usize::from(!text.is_empty());
+        }
+        if is_complete && updates == 0 && everyone.is_some() {
             self.say("There is nothing new\n");
         }
         Ok(is_complete)
@@ -555,11 +734,36 @@ impl Command {
         })
     }
 
-    fn remove(&self, names: &[&str]) -> Result<bool> {
-        let installed = self.store.names()?;
+    fn remove(&self, names: &[&str], whom: For) -> Result<bool> {
+        let mut installed = self.store.names()?;
+        if whom == For::Everyone {
+            installed.clear();
+        }
+        let theirs = self.everyone.as_ref().filter(|_| whom != For::Me);
+        let everyones = theirs.map_or_else(Vec::new, Everyone::names);
         let mut worked = true;
         for name in names {
-            if installed.iter().all(|other| other != name) {
+            let is_own = installed.iter().any(|other| other == name);
+            if !is_own
+                && let Some(everyone) = theirs
+                && everyones.iter().any(|other| other == name)
+            {
+                match self
+                    .problems()
+                    .and_then(|problems| everyone.remove(name, problems))
+                {
+                    Ok((removed, text)) => {
+                        self.pass_on(removed, &text);
+                        worked &= removed;
+                    }
+                    Err(why) => {
+                        self.complain(&why);
+                        worked = false;
+                    }
+                }
+                continue;
+            }
+            if !is_own {
                 self.complain(&format!("{name} isn't installed"));
                 worked = false;
                 continue;
@@ -573,19 +777,27 @@ impl Command {
     }
 
     fn list(&self) -> Result<bool> {
-        for name in self.store.names()? {
-            match self.store.read(&name) {
+        self.list_in(&self.store, self.store.names()?, "");
+        if let Some(everyone) = &self.everyone {
+            self.list_in(&everyone.store, everyone.names(), "\tfor everyone");
+        }
+        Ok(true)
+    }
+
+    fn list_in(&self, store: &Store, names: Vec<String>, more: &str) {
+        for name in names {
+            match store.read(&name) {
                 Ok(text) => {
                     let text = text.unwrap_or_default();
                     if let Some(installed) = Installed::parse(&name, &text) {
                         let from = installed.repository.unwrap_or("a file");
-                        self.say(&format!("{name}\t{}\t{from}\n", installed.version));
+                        let version = installed.version;
+                        self.say(&format!("{name}\t{version}\t{from}{more}\n"));
                     }
                 }
                 Err(why) => self.complain(&why),
             }
         }
-        Ok(true)
     }
 
     /// Shows programs with this word, from one repository or from all.
@@ -701,6 +913,17 @@ impl Command {
         Ok(true)
     }
 }
+
+/// What the user types until Enter, without spaces around it. Nothing at the end of a file.
+fn read_line(line: &mut [u8; 64]) -> Option<&[u8]> {
+    // SAFETY: that's the size of the buffer.
+    let count = unsafe { read(0, line.as_mut_ptr().cast(), line.len()) };
+    let count = usize::try_from(count).ok().filter(|count| *count > 0)?;
+    Some(line[..count].trim_ascii())
+}
+
+const NOT_FOR_EVERYONE: &str = "everyone can only get programs from the repositories that came \
+    with the system. This one is just for you: use --user";
 
 const NO_REPOSITORIES: &str = "you have no repositories. A program can bring its own, or add one \
     with: hatpak remote add NAME https://...";

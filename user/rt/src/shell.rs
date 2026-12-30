@@ -39,6 +39,9 @@ pub const STOP: &str = "stop";
 /// Asks for another version of the system, which the service `updates` checks. How that works
 /// says `system_core::protocol`.
 pub const SYSTEM: &str = "system";
+/// Asks for programs for everyone, which the service `hatpaks` installs. How that works says
+/// `hatpak_core::everyone`.
+pub const HATPAKS: &str = "hatpaks";
 /// Turns the computer off. See [`crate::services::power`].
 pub const POWER: &str = "power";
 

@@ -91,7 +91,7 @@ shares
 user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 # Dolphin only starts what it finds here, and `hatpak` puts its programs there.
-env PATH /usr/bin:~/.local/hatpak/bin
+env PATH /usr/bin:~/.local/hatpak/bin:/var/lib/hatpak/bin
 env SHELL /usr/bin/fish
 env TERM xterm-256color
 env XDG_RUNTIME_DIR /var/run
@@ -105,7 +105,7 @@ env XDG_MENU_PREFIX plasma-
 env KSCREEN_BACKEND_INPROCESS 0
 # KDE's programs read the desktop's settings, such as its colors, if their needs files say so.
 env XDG_CONFIG_DIRS ~/.config/plasma:~/.config/plasma/kdedefaults:/etc/xdg
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 env QT_QPA_PLATFORM wayland
 env QT_QPA_PLATFORMTHEME kde
 env QT_QUICK_BACKEND software
@@ -123,6 +123,7 @@ power
 directory /usr read
 directory /etc read
 directory ~ write
+directory /var/lib/hatpak read
 directory /var/tmp write
 network *
 sound
@@ -131,6 +132,7 @@ gpu gpu
 calls permissions
 accounts
 calls updates
+calls hatpaks
 # The programs that it starts get what their needs files say.
 bus own *, talk *
 keep running
@@ -165,7 +167,7 @@ user
 env DBUS_SESSION_BUS_ADDRESS unix:path=/var/run/bus
 env DBUS_SYSTEM_BUS_ADDRESS unix:path=/var/run/bus
 # Plasma only starts what it finds here, and `hatpak` puts its programs there.
-env PATH /usr/bin:~/.local/hatpak/bin
+env PATH /usr/bin:~/.local/hatpak/bin:/var/lib/hatpak/bin
 env LANG C.UTF-8
 env XDG_CURRENT_DESKTOP KDE
 env XDG_MENU_PREFIX plasma-
@@ -174,7 +176,7 @@ env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
 # The system's programs come first, so that an installed one only opens what they don't.
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 # Its settings are its own, and not beside those of other programs: what fish's say, a shell
 # runs.
 env XDG_CONFIG_HOME ~/.config/plasma
@@ -198,6 +200,7 @@ directory /etc/xdg read
 directory /etc/fonts read
 # What `hatpak` installed.
 directory ~/.local/hatpak read
+directory /var/lib/hatpak read
 directory /var/lib/AccountsService/icons read
 directory ~/Desktop write
 # The same trash as Dolphin's.
@@ -267,7 +270,7 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 # With Plasma's settings, such as the colors.
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_CACHE_HOME ~/.cache/plasma
@@ -290,6 +293,7 @@ directory /etc/xdg read
 directory /etc/fonts read
 # What `hatpak` installed.
 directory ~/.local/hatpak read
+directory /var/lib/hatpak read
 directory ~/.config/plasma write
 directory ~/.cache/plasma write
 directory ~/.local/plasma write
@@ -316,7 +320,7 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS ~/.config/plasma/kdedefaults:/etc/xdg
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 env XDG_CONFIG_HOME ~/.config/plasma
 env XDG_CACHE_HOME ~/.cache/plasma
 env QT_LOGGING_RULES kf.svg*.warning=false
@@ -478,7 +482,7 @@ env KDE_FULL_SESSION true
 env KDE_SESSION_VERSION 6
 env XDG_SESSION_TYPE wayland
 env XDG_CONFIG_DIRS /etc/xdg
-env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share
+env XDG_DATA_DIRS /usr/share:~/.local/hatpak/share:/var/lib/hatpak/share
 # What it remembers, such as the size of the window, is its own.
 env XDG_CONFIG_HOME ~/.config/file-window
 env XDG_CACHE_HOME ~/.cache/file-window
@@ -502,6 +506,7 @@ directory ~ read
 directory ~/.config/file-window write
 directory ~/.cache/file-window write
 directory ~/.local/file-window write
+directory /var/lib/hatpak read
 directory /var/tmp write
 bus own org.freedesktop.impl.portal.desktop.kde
 keep running
@@ -696,3 +701,29 @@ tpm
 space
 memory 8
 keep answering-slowly
+
+# Installs and updates programs for everyone. It's the command `hatpak`, and only it may write
+# there. It works while someone is logged in.
+service hatpaks
+program hatpak
+argument 1
+frames 2000
+urgency background
+use files files
+use memory memory
+use network net
+use accounts accounts
+user
+log
+space
+memory 64
+pool
+endpoint
+approvals
+network internet
+directory /var/lib/hatpak write
+directory /etc/hatpak read
+directory /etc/certificates read
+directory /usr/share/certificates read
+directory /usr/bin read
+keep running

@@ -425,6 +425,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "confirm"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "minux-libc",
+ "rt",
+ "zeroize",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -988,6 +998,7 @@ dependencies = [
  "abi",
  "build-c",
  "commands",
+ "confirm",
  "curl",
  "hatpak-core",
  "libarchive",
@@ -2403,9 +2414,9 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "commands",
+ "confirm",
  "minux-libc",
  "rt",
- "zeroize",
 ]
 
 [[package]]
