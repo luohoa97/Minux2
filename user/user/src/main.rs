@@ -10,7 +10,9 @@ use core::ffi::{CStr, c_int, c_void};
 use minux_libc::text::{self, Text};
 use rt::{
     Endpoint,
-    accounts::{ADD, Accounts, Action, Answer, MAX_NAME, MAX_PASSWORD, Name, REMOVE, flags},
+    accounts::{
+        ADD, Accounts, Action, Answer, MAX_NAME, MAX_PASSWORD, Name, REMOVE, Recovery, flags,
+    },
     line,
     permissions::{self, Confirmer},
     shell::{ACCOUNTS, CONFIRM},
@@ -23,6 +25,18 @@ rt::entry!(main);
 const ENCRYPTS: &str =
     "The password encrypts the user's files. Without it, nobody can ever read them
 again. Minux can't reset it, so write it down somewhere safe.
+";
+
+const RECOVERS: &str = "
+Write this down too, on paper, and not on this computer. It won't show again:
+
+    ";
+const RECOVERS_WHEN: &str = "
+
+It's the recovery key. This computer's TPM has a part of the key for the
+files, so the password only works here. If the TPM breaks or forgets it, type
+the recovery key in place of the password. It opens the files alone, so keep
+it secret.
 ";
 
 unsafe extern "C" {
@@ -130,8 +144,22 @@ fn add(accounts: Accounts, name: Name, flags: u64, problems: Text) -> Outcome {
     let password = new_password(problems)?;
     let what = ADD;
     with_yes(Action { name, what, flags }, || {
-        accounts.add(name, password.bytes(), flags)
+        let (answer, recovery) = accounts.add(name, password.bytes(), flags)?;
+        show_recovery(recovery, problems);
+        Ok(answer)
     })
+}
+
+fn show_recovery(recovery: Option<Recovery>, problems: Text) {
+    if let Some(recovery) = recovery {
+        for part in [
+            RECOVERS.as_bytes(),
+            &recovery.text(),
+            RECOVERS_WHEN.as_bytes(),
+        ] {
+            let _ = problems.print(part);
+        }
+    }
 }
 
 fn remove(accounts: Accounts, name: Name, flags: u64) -> Outcome {
@@ -175,7 +203,11 @@ fn change_password(accounts: Accounts, problems: Text) -> Outcome {
     };
     let _ = problems.print(about.as_bytes());
     let new = new_password(problems)?;
-    explain(accounts.set_password(old.bytes(), new.bytes()))
+    let changed = accounts.set_password(old.bytes(), new.bytes());
+    explain(changed.map(|(answer, recovery)| {
+        show_recovery(recovery, problems);
+        answer
+    }))
 }
 
 fn new_password(problems: Text) -> Result<Password, &'static str> {
@@ -297,6 +329,9 @@ fn explain(answer: Result<Answer, abi::Error>) -> Outcome {
         Ok(Answer::TooOften) => "too many wrong passwords. Try it again later",
         Ok(Answer::HomeStays) => "the user is gone, but some of their files are still there",
         Ok(Answer::NeedsPassword) => "your files are encrypted, so there must be a password",
+        Ok(Answer::NeedsRecovery) => {
+            "this computer's TPM has no key for these files. Type the recovery key as the password"
+        }
         Err(_) => "the service for accounts doesn't answer",
     })
 }

@@ -28,6 +28,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Where the builds are, and the sources that they're made from.
@@ -188,20 +189,26 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
     let place = all.join(&name);
     // Something that isn't signed is an error, so that it doesn't look like a slow day.
     if place.exists() || download(group, &name, &all)? {
+        let headers = libc_headers(&sysroot)?;
+        remember(&place, &Near { name, headers })?;
         link(&place, &sysroot)?;
         return Ok(place);
     }
     if let Some(near) = near(group, &sysroot, &all)? {
-        let place = all.join(&near);
-        if place.exists() || download(group, &near, &all)? {
+        let place = all.join(&near.name);
+        if place.exists() || download(group, &near.name, &all)? {
             println!(
                 "Using the last finished build of {}. Since then, the C library's headers \
                  only got more in them.",
                 group.title
             );
+            remember(&place, &near)?;
             link(&place, &sysroot)?;
             return Ok(place);
         }
+    }
+    if ANY.load(Ordering::Relaxed) {
+        return last(group, &sysroot, &all);
     }
     if never {
         return Err(format!("there is no finished build of {}", group.title).into());
@@ -210,7 +217,7 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
         "There is no finished build of {} for these sources yet, so it gets compiled here, \
          which can take more than an hour. {} You can stop this with Ctrl-C and wait for \
          that: https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml\n\
-         `cargo xtask run {} --no-build` starts what you built last, right now.",
+         `cargo xtask run {} --no-build` takes the last finished one instead.",
         group.title,
         if is_github_building() {
             "GitHub is making finished builds at the moment."
@@ -220,6 +227,79 @@ pub fn get(group: &Group, build: impl FnOnce() -> Result<PathBuf>) -> Result<Pat
         group.name
     );
     build()
+}
+
+/// Whether a finished build of other sources is fine too.
+static ANY: AtomicBool = AtomicBool::new(false);
+
+/// From now on, takes the last finished build instead of compiling, even if the sources of
+/// its programs are others now.
+pub fn use_last() {
+    ANY.store(true, Ordering::Relaxed);
+}
+
+/// The newest finished build, whatever it was made from. It still gets the C library that
+/// is here, so it fits this kernel and these services.
+fn last(group: &Group, sysroot: &Path, all: &Path) -> Result<PathBuf> {
+    let title = group.title;
+    let near = match read_near(group, &last_name(group), all)? {
+        Some(near) => near,
+        // Perhaps there is one from before, and only the internet is missing.
+        None => remembered(group, all)?.ok_or_else(|| {
+            format!(
+                "there is no finished build of {title} yet. GitHub makes them: \
+                 https://github.com/luohoa97/Minux2/actions/workflows/prebuilt.yml"
+            )
+        })?,
+    };
+    if !fits(&near, sysroot)? {
+        return Err(format!(
+            "the last finished build of {title} can't work with this system, because \
+             something in the C library's headers is different now. It takes a new build"
+        )
+        .into());
+    }
+    let place = all.join(&near.name);
+    if !place.exists() && !download(group, &near.name, all)? {
+        return Err(format!("the last finished build of {title} can't be downloaded").into());
+    }
+    println!(
+        "Using the last finished build of {title}, without what changed in its sources since. \
+         Everything else is from here."
+    );
+    remember(&place, &near)?;
+    link(&place, sysroot)?;
+    Ok(place)
+}
+
+/// Where a build that was downloaded keeps what [`Near`] says about it.
+const HEADERS: &str = "headers.json";
+
+fn remember(place: &Path, near: &Near) -> Result<()> {
+    let path = place.join(HEADERS);
+    if !path.exists() {
+        fs::write(path, serde_json::to_string(near)?)?;
+    }
+    Ok(())
+}
+
+/// The build of this group that was downloaded last. There is only ever one.
+fn remembered(group: &Group, all: &Path) -> Result<Option<Near>> {
+    if !all.exists() {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(all)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let is_ours = name
+            .to_string_lossy()
+            .starts_with(&format!("{}-", group.name));
+        let path = entry.path().join(HEADERS);
+        if is_ours && path.exists() {
+            return Ok(Some(serde_json::from_str(&fs::read_to_string(path)?)?));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether GitHub makes builds right now. If it doesn't say so soon, it doesn't matter.
@@ -243,11 +323,29 @@ struct Near {
     headers: BTreeMap<String, String>,
 }
 
-/// Looks whether the newest build of the same sources still fits, and returns its name.
-fn near(group: &Group, sysroot: &Path, all: &Path) -> Result<Option<String>> {
-    let title = near_name(group, sysroot)?;
+/// Finds the newest build of the same sources, if it still fits.
+fn near(group: &Group, sysroot: &Path, all: &Path) -> Result<Option<Near>> {
+    let near = read_near(group, &near_name(group, sysroot)?, all)?;
+    Ok(match near {
+        Some(near) if fits(&near, sysroot)? => Some(near),
+        _ => None,
+    })
+}
+
+/// Whether the C library's headers still have everything that the build was compiled with.
+fn fits(near: &Near, sysroot: &Path) -> Result<bool> {
+    let now = libc_headers(sysroot)?;
+    Ok(near.headers.iter().all(|(path, old)| {
+        now.get(path)
+            .is_some_and(|new| headers::only_adds(old, new))
+    }))
+}
+
+/// Downloads what [`describe`] made, and checks its signature.
+fn read_near(group: &Group, title: &str, all: &Path) -> Result<Option<Near>> {
+    fs::create_dir_all(all)?;
     let file = all.join("near");
-    if !get_file(&title, &file, &["-s"])? {
+    if !get_file(title, &file, &["-s"])? {
         return Ok(None);
     }
     let text = fs::read_to_string(&file)?;
@@ -257,17 +355,17 @@ fn near(group: &Group, sysroot: &Path, all: &Path) -> Result<Option<String>> {
     let end = start.and_then(|start| Some(start + text[start..].find('\n')? + 1));
     let (signature, text) = text.split_at(end.ok_or("the list of headers isn't signed")?);
     let hash = Sha256::digest(text).into();
-    check_signature(&public_key()?, &title, signature, hash)?;
-    let Near { name, headers } = serde_json::from_str(text)?;
-    if !name.starts_with(&format!("{}-", group.name)) || name.contains('/') {
+    check_signature(&public_key()?, title, signature, hash)?;
+    let near: Near = serde_json::from_str(text)?;
+    if !near.name.starts_with(&format!("{}-", group.name)) || near.name.contains('/') {
         return Err("the list of headers is for something else".into());
     }
-    let now = libc_headers(sysroot)?;
-    let fits = headers.iter().all(|(path, old)| {
-        now.get(path)
-            .is_some_and(|new| headers::only_adds(old, new))
-    });
-    Ok(fits.then_some(name))
+    Ok(Some(near))
+}
+
+/// The list for the newest build, whatever it was made from.
+fn last_name(group: &Group) -> String {
+    format!("{}-last.near", group.name)
 }
 
 /// The C library's own headers, as they are in the sysroot.
@@ -283,7 +381,8 @@ fn libc_headers(sysroot: &Path) -> Result<BTreeMap<String, String>> {
     Ok(headers)
 }
 
-/// Writes the file that [`near`] looks for into `directory`, without a signature.
+/// Writes the files that [`near`] and [`last`] look for into `directory`, without a
+/// signature.
 pub fn describe(group: &Group, directory: &Path) -> Result<PathBuf> {
     clang::get()?;
     let sysroot = qt::sysroot()?;
@@ -293,7 +392,9 @@ pub fn describe(group: &Group, directory: &Path) -> Result<PathBuf> {
     };
     fs::create_dir_all(directory)?;
     let path = directory.join(near_name(group, &sysroot)?);
-    fs::write(&path, serde_json::to_string(&near)?)?;
+    let text = serde_json::to_string(&near)?;
+    fs::write(&path, &text)?;
+    fs::write(directory.join(last_name(group)), text)?;
     Ok(path)
 }
 

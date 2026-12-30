@@ -99,3 +99,31 @@ fn a_complex_button_is_left_alone() {
     let power = find(ROOT as u64, &mut computer).unwrap();
     assert_eq!((power.button, power.reset), (None, None));
 }
+
+#[test]
+fn finds_a_tpm() {
+    const TPM: usize = 0x600;
+    let with = |registers: u64, method: u32, length: usize| {
+        let mut computer = computer(600, PACKAGE);
+        assert_eq!(find_tpm(ROOT as u64, &mut computer), None);
+        let all = &mut computer.0;
+        put(all, LIST + 44, &(TPM as u32).to_le_bytes());
+        seal(all, LIST, b"RSDT", 48);
+        put(all, TPM + 40, &registers.to_le_bytes());
+        put(all, TPM + 48, &method.to_le_bytes());
+        seal(all, TPM, b"TPM2", length);
+        assert!(find(ROOT as u64, &mut computer).is_some());
+        find_tpm(ROOT as u64, &mut computer)
+    };
+    assert_eq!(with(0xfed4_0040, 7, 76), Some(0xfed4_0000));
+    // The older way, a buffer elsewhere, and a table that is cut off.
+    for (registers, method, length) in [
+        (0xfed4_0000, 6, 76),
+        (0, 7, 76),
+        (0x40, 7, 76),
+        (0xfed4_0080, 7, 76),
+        (0xfed4_0040, 7, 40),
+    ] {
+        assert_eq!(with(registers, method, length), None);
+    }
+}

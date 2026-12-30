@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "elf", "kcore", "kernel", "user/*", "user/accounts/core", "user/accounts/protocol", "user/bus/core", "user/easton/core", "user/files/core", "user/files/protocol", "user/hatpak/core", "user/init/acpi", "user/init/list", "user/memory/core", "user/net/core", "user/net/protocol", "user/give-permission/core", "user/picker/core", "user/portal/core", "user/sessiond/core", "user/snake/game", "user/sound/core", "user/system/core",
+members = ["abi", "elf", "kcore", "kernel", "user/*", "user/accounts/core", "user/accounts/protocol", "user/bus/core", "user/easton/core", "user/files/core", "user/files/protocol", "user/hatpak/core", "user/init/acpi", "user/init/list", "user/memory/core", "user/net/core", "user/net/protocol", "user/give-permission/core", "user/picker/core", "user/portal/core", "user/sessiond/core", "user/snake/game", "user/sound/core", "user/system/core", "user/tpm/core",
     "user/system/image", "user/rt/start", "user/rt/vt", "wayland", "xtask", "xtask/internet"]
 # Not crates: the C++ library, and what fish, Qt and the programs of others need to run here.
 # The sources that recipes download are no part of this either.

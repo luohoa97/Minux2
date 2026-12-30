@@ -1,5 +1,10 @@
 use crate::is_text;
-use alloc::{format, string::String};
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 /// What a menu shows for an installed program. Only these lines come from its own entry:
 /// others could start something else, or hide or replace another program.
@@ -53,4 +58,33 @@ pub fn entry(name: &str, own: &str, icon: Option<&str>) -> String {
     }
     // The launcher finds the program by its name, and only that.
     text + &format!("Exec={name}\nTerminal=false\n")
+}
+
+/// Which of these programs can open which type of file, from their names in the menu and what
+/// [`entry`] made for them. Desktops look for that in a file `mimeinfo.cache` beside the
+/// entries, as `update-desktop-database` makes it.
+pub fn types<'a>(entries: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut programs = BTreeMap::<&str, Vec<&str>>::new();
+    for (name, entry) in entries {
+        let types = entry
+            .lines()
+            .find_map(|line| line.strip_prefix(MIME_TYPE)?.strip_prefix('='));
+        for kind in types.unwrap_or_default().split(';').map(str::trim) {
+            // Anything else could be another line of that file.
+            let is_fine = |c: char| c.is_ascii_alphanumeric() || "/+-._".contains(c);
+            if kind.is_empty() || !kind.chars().all(is_fine) {
+                continue;
+            }
+            let names = programs.entry(kind).or_default();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    let mut text = "[MIME Cache]\n".to_string();
+    for (kind, mut names) in programs {
+        names.sort_unstable();
+        text += &format!("{kind}={};\n", names.join(";"));
+    }
+    text
 }

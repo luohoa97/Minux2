@@ -15,6 +15,9 @@ use kcore::{
 /// that neither the direct map nor the kernel image reaches.
 const DEVICES: u64 = 0xffff_ff00_0000_0000;
 
+/// The registers of a TPM, one page for each of its localities.
+const TPM: Range<u64> = 0xfed4_0000..0xfed4_5000;
+
 /// Physical addresses that can't be the registers of a device that programs may
 /// have, in frames.
 #[derive(Clone, Copy)]
@@ -27,14 +30,16 @@ impl Occupied {
     const MAX: usize = 64;
 
     /// Everything that the bootloader knows about, which is memory of any kind and
-    /// the screen. Also the old devices below 1 MiB and the interrupt controllers.
+    /// the screen. Also the old devices below 1 MiB and the interrupt controllers, but not the
+    /// TPM. PCs have that at a fixed place between those, and the kernel doesn't use it.
     fn collect() -> Self {
         let mut all = Self {
             ranges: [(0, 0); Self::MAX],
             count: 0,
         };
         all.add(0..0x10_0000);
-        all.add(0xfec0_0000..0xff00_0000);
+        all.add(0xfec0_0000..TPM.start);
+        all.add(TPM.end..0xff00_0000);
         for region in limine::memory_map().into_iter().flatten() {
             all.add(region.range());
         }

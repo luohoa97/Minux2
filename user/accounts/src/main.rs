@@ -27,14 +27,15 @@ use rt::{
     accounts::{
         ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HERE, HOME, HOME_KEY, LIST,
         LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, NEW, Name, PART, PIECE, PROMPT,
-        REMOVE, SESSION, SET_PASSWORD, Sessions, TO_LOG_OUT, User, flags, piece,
+        REMOVE, Recovery, SESSION, SET_PASSWORD, Sessions, TO_LOG_OUT, User, flags, piece,
     },
     clock,
     object::{copy, delete},
     random, reply, reply_with,
     service::{self, CALLS, EXTRAS},
-    shell::{ENDPOINT, MEMORY, SESSIONS, SPACE},
+    shell::{ENDPOINT, MEMORY, SESSIONS, SPACE, TPM},
     start::capability,
+    tpm::Tpm,
 };
 use zeroize::Zeroize;
 
@@ -71,7 +72,8 @@ fn run() -> Result<core::convert::Infallible, Error> {
     unsafe { minux_libc::init(space, memory, |_| {}) }?;
     let endpoint = capability(ENDPOINT)?;
     let sessions = Sessions(Endpoint(capability(SESSIONS)?));
-    let mut disk = Disk::new(OWN, HOMES, CONTAINERS, space, memory)?;
+    let tpm = capability(TPM).ok().map(|tpm| Tpm(Endpoint(tpm)));
+    let mut disk = Disk::new(OWN, HOMES, CONTAINERS, tpm, space, memory)?;
     let accounts = match disk.read() {
         Ok(accounts) => Some(accounts),
         Err(why) => {
@@ -241,14 +243,26 @@ impl Service {
         let new = core::mem::take(&mut self.new);
         let name = Name::from_words(message.words);
         let flags = message.words[2];
+        let with_recovery = match (message.label, from) {
+            (SET_PASSWORD, FOR_USER) => Some(self.set_password(&password, &new)),
+            (ADD, FOR_USER) => Some(self.add(name.as_str(), &new, flags)),
+            _ => None,
+        };
+        if let Some(result) = with_recovery {
+            return match result {
+                Ok(Some(recovery)) => Message {
+                    label: Answer::Done as u64,
+                    words: recovery.words(),
+                },
+                result => only(result.err().unwrap_or(Answer::Done)),
+            };
+        }
         let answer = match (message.label, from) {
             (FORGET, _) => Ok(()),
             (CHECK, LOGIN_SCREEN) => self.check(name, &password),
             (ENTER, LOGIN_SCREEN) => self.enter(),
             (CONFIRM, PROMPT) => self.confirm(message.words, &password),
             (LOG_OUT, FOR_USER) => self.log_out(),
-            (SET_PASSWORD, FOR_USER) => self.set_password(&password, &new),
-            (ADD, FOR_USER) => self.add(name.as_str(), &new, flags),
             (REMOVE, FOR_USER) => self.remove(name.as_str(), flags),
             _ => Err(Answer::NotAllowed),
         };
@@ -353,6 +367,19 @@ impl Service {
                 self.attempts.was_wrong(name, clock());
                 Err(Answer::WrongPassword)
             }
+            Err(Problem::TooOften) => {
+                let _ = LOG.line(format_args!(
+                    "accounts: the TPM takes no password for a while, because of too many wrong ones"
+                ));
+                Err(Answer::TooOften)
+            }
+            Err(Problem::NoKeeper) => {
+                let _ = LOG.line(format_args!(
+                    "accounts: the TPM has no key for the home of {}",
+                    name.as_str()
+                ));
+                Err(Answer::NeedsRecovery)
+            }
             Err(problem) => Err(not_saved("open the home", problem)),
         }
     }
@@ -419,7 +446,8 @@ impl Service {
         Ok(())
     }
 
-    fn set_password(&mut self, old: &Password, new: &Password) -> Result<(), Answer> {
+    /// Returns the recovery key if there is a new one, and so does `add`.
+    fn set_password(&mut self, old: &Password, new: &Password) -> Result<Option<Recovery>, Answer> {
         let who = self.caller()?;
         let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
         let account = accounts.find(&who).ok_or(Answer::Unknown)?;
@@ -431,14 +459,23 @@ impl Service {
         if is_encrypted {
             // The list says nothing about this password.
             let changed = self.disk.change_password(&who, &old.0, &new.0);
-            return changed.map_err(|problem| not_saved("change the password", problem));
+            return changed.map_err(|problem| match problem {
+                Problem::TooOften => Answer::TooOften,
+                problem => not_saved("change the password", problem),
+            });
         }
         let hash = hash(new)?;
         // This home was there before anyone chose a password, and stays as it is.
-        self.change(|accounts| accounts.set_password(&who, hash))
+        self.change(|accounts| accounts.set_password(&who, hash))?;
+        Ok(None)
     }
 
-    fn add(&mut self, name: &str, password: &Password, flags: u64) -> Result<(), Answer> {
+    fn add(
+        &mut self,
+        name: &str,
+        password: &Password,
+        flags: u64,
+    ) -> Result<Option<Recovery>, Answer> {
         let who = self.caller()?;
         let accounts = self.accounts.as_ref().ok_or(Answer::NotSaved)?;
         accounts.may_add(&who, name)?;
@@ -460,6 +497,7 @@ impl Service {
             Home::Plain => hash(password)?,
             Home::Encrypted => None,
         };
+        let mut recovery = None;
         if is_encrypted {
             // Whoever takes it over must know the password.
             if !self.attempts.may_try(Name::new(name), clock()) {
@@ -470,16 +508,19 @@ impl Service {
         } else if !has_home {
             let made = match home {
                 Home::Encrypted => self.disk.make_container(name, &password.0),
-                Home::Plain => self.disk.make_home(name).map_err(|_| Problem::Broken),
+                Home::Plain => match self.disk.make_home(name) {
+                    Ok(()) => Ok(None),
+                    Err(_) => Err(Problem::Broken),
+                },
             };
-            made.map_err(|problem| not_saved("make a home", problem))?;
+            recovery = made.map_err(|problem| not_saved("make a home", problem))?;
         }
         let manages = flags & flags::MANAGES != 0;
         let added = self.change(|accounts| accounts.add(&who, name, manages, home, hash));
         if added.is_err() && !has_home {
             let _ = self.remove_home(name, home);
         }
-        added
+        added.map(|()| recovery)
     }
 
     fn remove_home(&mut self, name: &str, home: Home) -> Result<(), Answer> {
