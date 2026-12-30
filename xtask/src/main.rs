@@ -8072,7 +8072,23 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
 fn kde_parts() -> Result<lxqt::Parts> {
     let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
     fs::create_dir_all(pointers)?;
-    kde::parts()
+    let mut parts = kde::parts()?;
+    let left_out = prebuilt::left_out();
+    if !left_out.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            left_out.join(", ")
+        );
+        parts
+            .others
+            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
+        parts.usr.retain(|entry| {
+            let name = entry.path.strip_prefix("share/needs/");
+            let name = name.and_then(|name| name.strip_suffix(".needs"));
+            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+        });
+    }
+    Ok(parts)
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
