@@ -284,9 +284,31 @@ fn install(
         fs::write(build.join("configured"), "")?;
     }
     let tree = build.join("root");
-    tools.forget_old(&tree.join("usr/bin").join(package.name))?;
+    // The one that Ninja links, not the copy in the tree, which it would only copy again.
+    if let Some(program) = find(&build, package.name)? {
+        tools.forget_old(&program)?;
+    }
     tools.install(&build, &tree)?;
     Ok(tree)
+}
+
+/// Finds the program that Ninja linked in `build`. Each package has it somewhere else.
+fn find(build: &Path, name: &str) -> Result<Option<PathBuf>> {
+    for entry in fs::read_dir(build)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if entry.file_name() == "root" {
+                continue;
+            }
+            if let Some(found) = find(&path, name)? {
+                return Ok(Some(found));
+            }
+        } else if entry.file_name() == name {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 /// Downloads a release once, and changes what our patch says.

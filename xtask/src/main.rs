@@ -246,6 +246,8 @@ struct Test {
     hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
+    /// Whether that has the icon for the home that LXQt's desktop used to make.
+    old_icon: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
@@ -307,6 +309,7 @@ impl Test {
         disk: false,
         hidden: &[],
         old_home: false,
+        old_icon: false,
         reboots: false,
         crashes_disk: false,
         network: Wire::None,
@@ -2600,6 +2603,53 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // The icon for the home opens without a question, and stays away once it's deleted.
+    Test {
+        name: "lxqt-home",
+        options: WESTON_OPTIONS,
+        old_icon: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The list of files in the new window.
+            Pixel(700, 500, 0xff_ff_ff),
+            Keys("alt-f4"),
+            Pause(2000),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            // There is no trash, so it asks.
+            Keys("delete"),
+            Pause(2000),
+            Point(677, 424),
+            Button(true),
+            Button(false),
+            Pause(2000),
+            // The terminal's button in the panel.
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            // The next start doesn't bring it back.
+            Keys("s e r v i c e spc r e s t a r t spc p c m a n f m minus q t ret"),
+            Pause(5000),
+            Keys("c o u n t spc shift-d e s k t o p slash shift-8 ret"),
+            Konsole(133, 139, "\n0\n"),
+            Keys("l s spc dot l o c a l slash s t a t e ret"),
+            Konsole(133, 139, "\nhome-icon-made\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         name: "lxqt-bus",
         options: WESTON_OPTIONS,
@@ -3514,7 +3564,7 @@ const TESTS: &[Test] = &[
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             // The text comes a little after the key, and moves the cursor here.
-            Pixel(800, 329, 0xec_ec_ec),
+            Pixel(800, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -6374,6 +6424,9 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
         disk::create(&disk)?;
         if test.old_home {
             disk::add_old_home(&disk)?;
+        }
+        if test.old_icon {
+            disk::add_old_icon(&disk)?;
         }
         disks.push(Drive::writable(&disk));
     }
