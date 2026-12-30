@@ -733,6 +733,16 @@ name = "ext2"
 version = "0.1.0"
 
 [[package]]
+name = "fastfetch"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "build-c",
+ "libc-archive",
+ "rt",
+]
+
+[[package]]
 name = "fatfs"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

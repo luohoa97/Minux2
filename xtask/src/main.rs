@@ -5881,6 +5881,39 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    Test {
+        name: "fastfetch",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            // All that it knows, one line each, beside the logo from `image/`.
+            Type("fastfetch\r"),
+            Serial("MMMMMMMM"),
+            Serial("OS\x1b[m: \x1b[mMinux x86_64"),
+            Serial("Kernel\x1b[m: \x1b[mMinux 0.1.0"),
+            Serial("Uptime\x1b[m: "),
+            Serial("Shell\x1b[m: \x1b[mfish"),
+            Serial("CPU\x1b[m: "),
+            Serial("Memory\x1b[m: "),
+            Serial("Disk (/var/home/me)\x1b[m: "),
+            Serial("\x1b]133;D;0"),
+            // Without a terminal, it's plain text, and what it can't know isn't there.
+            Type(
+                "fastfetch --logo none | string match -r '^(?:GPU|Local IP|Swap|Host).*'; echo none $status\r",
+            ),
+            Serial("none 1\r\n"),
+            // Your own settings.
+            Type(
+                "echo '{\"logo\": null, \"modules\": [\"os\"]}' > ~/.config/fastfetch/config.jsonc\r",
+            ),
+            Serial("\x1b]133;D;0"),
+            Type("fastfetch | cat; echo own $status\r"),
+            Serial("OS: Minux x86_64\r\nown 0\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // What `user/commands/` makes: help, errors and completions.
     Test {
         name: "commands",
@@ -7766,6 +7799,7 @@ const PROGRAMS: &[&str] = &[
     "netsurf",
     "nano",
     "tree",
+    "fastfetch",
     "procps",
     "hatpak",
     "gpu-test",
