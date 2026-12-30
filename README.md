@@ -265,11 +265,13 @@ The triangle is a real program from Weston, which knows nothing about Minux. Esc
 - A compositor needs `gpu gpu` in the list of services, `frames` for Mesa, and a stack of 4 MB, which `minux_libc::stack::run` makes. If it can't open the card, it draws on the CPU as before.
 - Without `--gpu`, `eglInitialize` fails, and programs have to draw on the CPU.
 - A program needs a line `gpu` in its `.needs` file. Each one has a connection of its own, and can't reach the pictures or the memory of others. When it ends, the driver throws away everything it had.
+- A downloaded program with that line asks you when it opens the card, once, like for the internet. After a no, or without `--gpu`, it finds no card and has to draw on the CPU. Its textures and buffers are cleared before it gets them, because the memory of a GPU still holds what others drew there. It can have 4 connections and 1 GB of textures and buffers. That needs OpenGL 4.4 or `GL_ARB_clear_texture` on your computer, and without that, downloads get no card.
+- What this doesn't stop: there is one queue for everyone, so a program that draws without end can freeze the whole screen, and a bug in your computer's virglrenderer or graphics driver is within reach of what programs send. Commands can also take memory on the card that the driver doesn't count. So only say yes to programs that you trust not to try that.
 - The commands go through your computer's virglrenderer, which has to read them safely. That is more trust than the 2D screen needs, and one reason why it's off unless you ask for it.
 - All programs and the desktop share one queue to the card, so a program with a lot to draw can slow down the others. Nothing limits how much of the GPU's memory a program takes.
 - If the driver crashes while the GPU draws the desktop, the compositor starts again, and all windows close. Without `--gpu`, they stay. Programs have to connect again and draw anew, as `gpu-test` does. In QEMU 8.2 with a GTK window, the restart crashes QEMU itself, so `--gpu` uses SDL's window if your QEMU has that.
 
-The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
+The test `fish-gpu` checks what the card draws and what downloads get, `weston-permission-gpu` asks for the card, `weston-gpu` restarts the driver while a window uses it, and `weston-egl` and `labwc-egl` run the triangle on a desktop that the GPU draws. All need a GPU or Xvfb, and are left out otherwise. `fish-gpu` and `weston-gpu` also need `libEGL.so.1` (`libegl1` on Debian and Ubuntu, `libglvnd-egl` on Fedora), because QEMU ends without it when the driver restarts.
 
 ## labwc
 
@@ -620,7 +622,7 @@ set config (cargo xtask sysroot)/etc/x86_64-unknown-minux.cfg
 clang --config=$config hello.c -o hello
 ```
 
-With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
+With Make and most `configure` scripts, `CC="clang --config=$config"` is enough. CMake takes `-DCMAKE_TOOLCHAIN_FILE=.../share/cmake/minux.cmake`, and Meson `--cross-file .../share/meson/minux.ini`. `cargo xtask sysroot --libraries` adds our other libraries, such as Wayland's, and `lib/minux-opengl.o`. That is Mesa for programs with an OpenGL of their own, such as ANGLE: link it, and get everything through `minux_eglGetProcAddress`. `examples/c/` has a program with files for all three. Lua, bzip2, bc, expat and PCRE2 build and run without changes.
 
 A program goes to `/usr/bin` in [a distro](#making-a-distro), and next to it goes a file `/usr/share/needs/NAME.needs` that says what it gets. It also runs from anywhere else without one, but only with [the terminal and some memory](#the-shell-and-its-limits). `console` lets it write in the terminal, and `memory` lets it have as much as it needs, which every C program should have. Files need an `arguments` line, as in `user/toybox/toybox.needs`.
 
@@ -649,7 +651,7 @@ A downloaded program starts with next to nothing, and Minux asks you when it fir
 | Lines | What happens |
 | --- | --- |
 | `window`, `sound`, `picker` | It gets them without a question. A window sees only its own keys, sound can't listen, and with the [picker](#the-file-picker) you choose each file yourself |
-| `network internet`, `network`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
+| `network internet`, `network`, `gpu`, `directory ~/Documents`, `directory ~` | Minux asks you when the program first uses that |
 | Anything else | Nobody asks, and it never gets that: services, turning the computer off, other programs, your private network, the current directory, hidden directories, `~/Programs`, and anything that isn't yours |
 
 Nothing asks when it starts. Once it opens a file in such a directory or connects to something, the question covers the whole screen, with your blurred or dimmed desktop behind it, and the program waits. "Allow" gives it that one thing, and "Don't Allow" is an ordinary error for it, like a file that it may not open. Minux remembers both. Escape is "not now": it gets the error too, but asks again after the next start.

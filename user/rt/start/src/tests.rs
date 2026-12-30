@@ -389,7 +389,6 @@ fn limits_downloads() {
             && !needs.permissions
             && !needs.confirm
             && !needs.launcher
-            && !needs.gpu
             && !needs.directory
     );
     assert!(!needs.terminal && !needs.shell && !needs.bus);
@@ -398,6 +397,7 @@ fn limits_downloads() {
     let wants: Vec<_> = needs.wants().map(|want| want.to_string()).collect();
     let expected = [
         "network internet",
+        "gpu",
         "directory ~/Documents",
         "directory ~/Pictures/Two words",
     ];

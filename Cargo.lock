@@ -921,9 +921,14 @@ name = "gpu"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "gpu-core",
  "rt",
  "virtio",
 ]
+
+[[package]]
+name = "gpu-core"
+version = "0.1.0"
 
 [[package]]
 name = "gpu-test"

@@ -16,6 +16,8 @@ pub enum Want<'a> {
     /// user's files, but nothing private, like settings and what programs keep for
     /// themselves.
     Directory(&'a str),
+    /// The 3D commands of the graphics card.
+    Gpu,
 }
 
 impl fmt::Display for Want<'_> {
@@ -26,6 +28,7 @@ impl fmt::Display for Want<'_> {
             Self::Network(_) => f.write_str("network"),
             Self::Directory("") => f.write_str("directory ~"),
             Self::Directory(path) => write!(f, "directory ~/{path}"),
+            Self::Gpu => f.write_str("gpu"),
         }
     }
 }
@@ -335,8 +338,7 @@ impl<'a> Needs<'a> {
 
     /// What is left of these needs for a program that didn't come with the system. Whoever
     /// made it wrote them, so they are only a question. What nobody gets to say yes to is
-    /// gone: the services, the users, the graphics card, starting other programs, private
-    /// networks, files in its arguments, and directories that are neither the user's own nor
+    /// gone: the services, the users, starting other programs, private networks, files in its arguments, and directories that are neither the user's own nor
     /// [the same for everyone](FOR_ALL).
     ///
     /// It can have a terminal, windows, sound, some memory and the file picker without
@@ -381,7 +383,7 @@ impl<'a> Needs<'a> {
             picker_only_reads: self.picker_only_reads,
             picker_for_paths: self.picker_for_paths,
             launcher: false,
-            gpu: false,
+            gpu: self.gpu,
             // A shell gets much more than its needs say.
             terminal: false,
             shell: false,
@@ -401,13 +403,16 @@ impl<'a> Needs<'a> {
             "~" => Some(""),
             path => path.strip_prefix("~/"),
         });
-        network.into_iter().chain(paths.map(Want::Directory))
+        let gpu = self.gpu.then_some(Want::Gpu);
+        let first = network.into_iter().chain(gpu);
+        first.chain(paths.map(Want::Directory))
     }
 
     /// The same without [`Self::wants`], for when the user doesn't agree.
     pub fn without_wants(self) -> Self {
         Self {
             network: Network::Nothing,
+            gpu: false,
             only: self
                 .only
                 .map(|only| only.filter(|only| !only.path.starts_with('~'))),

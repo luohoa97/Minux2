@@ -42,6 +42,7 @@ use rt::{
     accounts::Accounts,
     bus,
     files::{WITHOUT_PRIVATE, flags},
+    gpu3d,
     launcher::{self, Answer},
     loader::{self, LoadError},
     names::look_up,
@@ -589,17 +590,23 @@ fn offer_wants(
     for want in needs.wants() {
         // This program may not have it itself, or it isn't there. Nobody has to answer a
         // question about that.
-        let (path, grant) = match want {
+        let (what, grant) = match want {
             Want::Network(network) => {
                 let grant = grant_network(network, &command.arguments, supply);
-                (None, grant.unwrap_or(None))
+                (wants::NETWORK.into(), grant.unwrap_or(None))
+            }
+            // One that is only for this program. Without a card for that, there is none.
+            Want::Gpu => {
+                let own = start::capability(GPU).ok();
+                let grant = own.and_then(|own| gpu3d::for_download(Endpoint(own)).ok());
+                (wants::GPU.into(), grant)
             }
             Want::Directory(path) => match share_own(path, false) {
-                Some((path, grant)) => (Some(path), Some(grant.0)),
-                None => (None, None),
+                Some((path, grant)) => (path, Some(grant.0)),
+                None => continue,
             },
         };
-        offered.extend(grant.map(|grant| (alloc::format!("{want}\n"), path, grant)));
+        offered.extend(grant.map(|grant| (alloc::format!("{want}\n"), what, grant)));
     }
     let id = unknown.identity.text();
     let path = match &unknown.hatpak {
@@ -624,8 +631,8 @@ fn offer_wants(
         return Ok(());
     };
     let mut result = Ok(());
-    for (number, (_, path, _)) in offered.iter().enumerate() {
-        let name = wants::name_for(number, &label, path.as_deref());
+    for (number, (_, what, _)) in offered.iter().enumerate() {
+        let name = wants::name_for(number, &label, what);
         result = result.and_then(|()| give(&name, asker));
     }
     let _ = delete(asker);

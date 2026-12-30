@@ -2,6 +2,7 @@
 //! CMake or Meson build can use them too.
 
 use crate::{Result, TARGET, check, root, sysroot};
+use build_c::clang::tool;
 use serde_json::Value;
 use std::{
     fs,
@@ -324,6 +325,40 @@ pub fn add(sysroot: &Path) -> Result<()> {
             )?;
         }
     }
+    Ok(())
+}
+
+/// Makes `lib/minux-opengl.o`, which is Mesa with one function to find it by. That's for
+/// programs such as Chromium, which have an OpenGL of their own that calls the system's, with the
+/// same names. They call `minux_eglGetProcAddress`, and that returns all others, also those of
+/// EGL. What Mesa needs from Wayland and the C library is still open.
+pub fn hide_opengl(sysroot: &Path) -> Result<()> {
+    const FUNCTION: &str = "minux_eglGetProcAddress";
+    let library = sysroot.join("lib");
+    let whole = library.join("mesa-whole.o");
+    let archive = |name: &str| library.join(format!("lib{name}-alone.a"));
+    check(
+        Command::new(tool("ld.lld"))
+            // Without the second one, a section could give way to one of the program's.
+            .args(["-r", "--force-group-allocation"])
+            // Mesa has the same generated file twice.
+            .args(["-z", "muldefs", "--whole-archive"])
+            .arg(archive("mesa"))
+            .arg("--no-whole-archive")
+            .arg(archive("drm"))
+            .arg("-o")
+            .arg(&whole),
+    )?;
+    let change = |arguments: &[String], from: &Path, to: &Path| {
+        let mut command = Command::new(tool("llvm-objcopy"));
+        check(command.args(arguments).arg(from).arg(to))
+    };
+    let rename = format!("--redefine-sym=eglGetProcAddress={FUNCTION}");
+    change(&[rename], &whole, &whole)?;
+    let keep = format!("--keep-global-symbol={FUNCTION}");
+    let to = library.join("minux-opengl.o");
+    change(&[keep, "--strip-debug".into()], &whole, &to)?;
+    fs::remove_file(whole)?;
     Ok(())
 }
 
