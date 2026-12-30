@@ -190,7 +190,7 @@ fn new_home() -> (System, Key) {
     let system = System::new();
     let mut shared = Shared::new(&system);
     shared.server.resize(0, shared.open, SIZE, 0).unwrap();
-    let key = create(&mut shared, b"secret", Cost::NONE, 1, &mut random).unwrap();
+    let key = create(&mut shared, b"secret", Cost::NONE, None, 1, &mut random).unwrap();
     shared.server.settle(0).unwrap();
     (system, key)
 }
