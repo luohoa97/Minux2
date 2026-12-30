@@ -126,7 +126,7 @@ KDE, LXQt with its programs, and GTK take an hour or more to compile, so GitHub 
 | `user/kde/` | What changes in [KDE](https://kde.org)'s packages, which get downloaded, and what builds them as programs of one file. `patches/` has our changes, `glue/` what stands in for things that Minux doesn't have, `tools/` the programs that run on your computer during the build, and `files/` our settings. The list of packages is `xtask/src/kde/packages.rs` |
 | `user/nogl/` | Stands in for OpenGL in programs with Qt, and says that there is no graphics card. Then they draw on the CPU |
 | `user/gtk/` | What changes in [GTK](https://www.gtk.org) 4.24.1 and the libraries from GNOME around it, in `patches/`, what stands in for programs that a computer may not have, in `host/`, and what each program needs. `xtask/src/gtk.rs` lists all packages |
-| `user/programs/` | The [everyday programs](#everyday-programs) of LXQt's menu. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
+| `user/programs/` | The [everyday programs](#everyday-programs), which are hatpaks. Others wrote them, and `xtask/src/programs.rs` says where the releases are. Here is only what we change in one, in `minux.patch`, and what it may use, in its `.needs` file. Only the window that installs [hatpaks](#hatpaks), in `install-hatpak/`, is ours |
 | `user/mbedtls/` | [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) 4.1.1 for encrypted connections, with a small part of the interface of [libtls](https://man.openbsd.org/tls_init.3) on top. `wget` needs it. What is in `source/` is unchanged, and `import.sh` brings a newer version. This one gets security fixes until March 2029 |
 | `user/curl/` | [curl](https://curl.se) 8.24.0, only for `http://` and `https://`: the library, which NetSurf needs, and the command. What is in `source/` is unchanged, and `import.sh` brings a newer version |
 | `user/liblzma/` | [liblzma](https://tukaani.org/xz/) 5.8.5 from XZ Utils, for `.xz` files. What is in `source/` is unchanged, and `import.sh` brings a newer version |
@@ -284,7 +284,7 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - The menu and the panel's buttons start programs through the [launcher](#services), so the panel only says a name. It gets no rights of those programs, and can't pass on its own.
 - Labwc lets the panel see and control all windows, for the task bar, and place itself at the edge of the screen. The file manager, which draws the desktop, may only do the second.
 - `files/etc/xdg/lxqt/` in `user/lxqt/` has the panel's settings. What you change with a right click on the panel is kept in `~/.config/lxqt/`, and what it had to say in `~/.cache/lxqt-panel.log`.
-- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
+- The gear in the menu opens the settings. *Appearance* has the style, icons, colors and fonts, *File Associations* has the default programs, and *Desktop Notifications* is about those. Everything built on Qt that comes with the system follows these. They're kept in `~/.config/lxqt/` and `~/.config/mimeapps.list`. *File Associations* gets that one file of `~/.config`, with a line `file` in its needs, because the others there can say what your shell runs.
 - No program is the browser or the terminal because its name is in LXQt's code. The defaults are in `/etc/xdg/mimeapps.list` and `/etc/xdg/lxqt-qtxdg.conf`, and a distro can bring its own.
 - The terminal is KDE's [Konsole](https://konsole.kde.org), in both LXQt and [KDE](#kde), with tabs and split windows. Each tab is a pseudo terminal that Konsole makes itself with `openpty`, and `posix_spawn` starts the shell that `SHELL` names on it, so nothing forks. Its `.needs` file has the line `shell`, so Konsole gets what the launcher holds for shells, and hands it to those in its tabs. That is no more than it could do anyway: whoever is the terminal of a shell can type any command there. When Konsole ends, so does everything that runs in its tabs.
 - A `.needs` file can also have the line `terminal`, as that of Weston's terminal does. Such a program has one shell, which comes from whoever starts it, and it holds none of the shell's rights.
@@ -325,18 +325,20 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 
 ### Everyday programs
 
-They come with LXQt, in its menu, and all of them are Qt programs:
+None of them is in an image. They are [hatpaks](#our-own-hatpaks), so you have them in the menu of every desktop, and keep them when you go to another one. All of them are Qt programs:
 
-| Program | For | In a shell |
+| Program | For | To install it |
 | --- | --- | --- |
-| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `featherpad notes.txt` |
-| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `speedcrunch` |
-| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `qview picture.png` |
-| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `qpdfview paper.pdf` |
-| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `simsu` |
+| [FeatherPad](https://github.com/tsujan/FeatherPad) 1.6.4 | Text files | `hatpak install featherpad` |
+| [SpeedCrunch](https://speedcrunch.org) 1.2.0 | Calculating | `hatpak install speedcrunch` |
+| [qView](https://interversehq.com/qview/) 7.1 | Pictures: PNG, JPEG, SVG, GIF, BMP | `hatpak install qview` |
+| [qpdfview](https://launchpad.net/qpdfview) 0.5.0 | PDFs, with [Poppler](https://poppler.freedesktop.org) 26.11.0 | `hatpak install qpdfview` |
+| [Simsu](https://gottcode.org/simsu/) 1.4.8 | Sudoku | `hatpak install simsu` |
+| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks | `hatpak install gottet` |
 
-- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the file that you name in a shell. Each has a directory for its own settings, and can read those of LXQt, for the style, icons and colors. None has the internet.
-- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB. Another program is a few lines in `xtask/src/programs.rs` and a `.needs` file in `user/programs/`. Those that you would pick yourself don't have to be in the image: [our own hatpaks](#our-own-hatpaks) are built the same way.
+- None of them sees your files. Their Open and Save go through the [file picker](#the-file-picker), or they get the one file that you open with them by a double click. A path in a shell, as in `featherpad notes.txt`, doesn't work, as for any downloaded program. None has the internet, and none asks you for anything.
+- They keep Qt's own look, because a downloaded program can't read the settings of the desktop. Their own settings are in their own directory below `~/Programs`.
+- They are in LXQt's [finished build](#finished-builds). Without one, their sources get downloaded, about 14 MB, checked, and compiled in a few minutes. Each has its own copy of Qt inside, about 25 MB.
 - SpeedCrunch comes without its manual, which would need another part of Qt. FeatherPad can check spelling with [Hunspell](https://hunspell.github.io) 1.7.6, but there are no dictionaries yet. PDFs with pictures in JPEG 2000 show without those.
 - qView shows one picture at a time. It can't go on to the next one in the directory, because it only gets the one that you opened.
 
@@ -659,7 +661,8 @@ One that came with a program is called like the end of its address. `hatpak remo
 - A repository only updates programs with its own key, and it can't go back to an older list than you have seen.
 - A program can't have the name of one in `/usr/bin`, and fish looks there first.
 - Everything is in `~/.local/hatpak`, only for you. No downloaded program can get at that, not even by asking.
-- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories and a PNG icon from the hatpak. What it starts is always that program.
+- `hatpak update` only runs when you type it. The menu entry only has a name, a comment, categories, the types of files that it opens and a PNG icon from the hatpak. What it starts is always that program.
+- You can open a file with an installed program by a double click. It gets that one file, to change it only if its needs have an `arguments` line that says so. It opens the types that nothing else does, until you choose it for more in *File Associations*. Paths that you type after its name in a shell are only text to it.
 
 To make one, build the program [for Minux](#programs-in-c) and put it into a directory:
 
@@ -696,24 +699,19 @@ If you lose the key, nobody who has your programs can get updates for them.
 
 #### Our own hatpaks
 
-These aren't in any image. They are for a repository of our own, which will be at `https://luohoa97.github.io/hatpaks`:
+The [everyday programs](#everyday-programs) are in a repository of our own, at `https://luohoa97.github.io/hatpaks`. Add it once, and then `hatpak install featherpad` finds it:
 
-| Program | For |
-| --- | --- |
-| [Gottet](https://gottcode.org/gottet/) 1.2.8 | Falling blocks |
+```sh
+hatpak remote add hatpak https://luohoa97.github.io/hatpaks
+```
+
+To fill it:
 
 ```sh
 cargo xtask publish ~/Projects/hatpaks ~/programs.key
 ```
 
-To get them in Minux:
-
-```sh
-hatpak remote add hatpak https://luohoa97.github.io/hatpaks
-hatpak install hatpak gottet
-```
-
-`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
+`publish` builds the ones whose version isn't in the directory yet, and signs the list. Nothing gets uploaded. Commit and push the directory for that. Another program is an entry in `HATPAKS` in `xtask/src/programs.rs`, with an `about` and a `.needs` file in `user/programs/`, and an `icon.png` if it only brings its icon as SVG. After a change to one, give it a new version in `about`, such as `1.2.8-2`.
 
 Beside each `.hatpak` is a small text file, such as `gottet-1.2.8-source.txt`, with the address of the commit that it was built from. The GPL wants that whoever gets a program can get the source of exactly that build. So `publish` wants a commit that's on `main` on GitHub, and this repository has to be public before the first hatpak is.
 
