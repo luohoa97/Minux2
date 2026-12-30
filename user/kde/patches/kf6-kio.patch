@@ -100,3 +100,23 @@ index 97b6f0d..449c77e 100644
      if (m_process->state() == QProcess::NotRunning && m_waitingForXdgToken) {
          QEventLoop loop;
          QObject::connect(m_process.get(), &QProcess::stateChanged, &loop, &QEventLoop::quit);
+diff --git a/src/kioworkers/trash/trashimpl.cpp b/src/kioworkers/trash/trashimpl.cpp
+index 36f91d4e..2b9f5031 100644
+--- a/src/kioworkers/trash/trashimpl.cpp
++++ b/src/kioworkers/trash/trashimpl.cpp
+@@ -158,8 +158,15 @@ bool TrashImpl::init()
+     m_initStatus = InitError;
+ #ifndef Q_OS_OSX
+     // $XDG_DATA_HOME/Trash, i.e. ~/.local/share/Trash by default.
++#ifdef Q_OS_MINUX
++    // Plasma's data is in a place of its own, but there is one trash. It may only see that, so the
++    // directories above are none of its business.
++    const QString xdgDataDir = QDir::homePath() + QLatin1String("/.local/share/");
++    if (!QFileInfo(xdgDataDir + QLatin1String("Trash")).isDir() && !QDir().mkpath(xdgDataDir)) {
++#else
+     const QString xdgDataDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QLatin1Char('/');
+     if (!QDir().mkpath(xdgDataDir)) {
++#endif
+         qCWarning(KIO_TRASH) << "failed to create" << xdgDataDir;
+         return false;
+     }

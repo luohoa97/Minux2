@@ -250,6 +250,7 @@ fn main(argument: usize) -> u64 {
         42 => services::C_MEMORY,
         60 => services::C_LAZY,
         61 => services::C_GUARD,
+        62 => services::C_OWN_GUARD,
         _ => services::CIRCLE,
     };
     if list == 45 {
@@ -1384,6 +1385,7 @@ impl Init {
         delete(handle)?;
         let name = match extra {
             Extra::OwnSpace => shell::SPACE,
+            Extra::Log => shell::LOG,
             Extra::Memory(_) => shell::MEMORY,
             Extra::Pool if granted.is_some() => shell::POOL,
             Extra::OwnEndpoint => shell::ENDPOINT,
@@ -1404,6 +1406,7 @@ impl Init {
             Extra::Bus(_) if introduced => shell::BUS,
             Extra::Window => shell::COMPOSITOR,
             Extra::Calls(PERMISSIONS) => shell::PERMISSIONS,
+            Extra::Calls(name) if name == services::SCREEN_DRIVER.name => shell::SCREEN,
             Extra::Calls(UPDATES) => shell::SYSTEM,
             Extra::Calls(TPM) => shell::TPM,
             Extra::Tpm => {

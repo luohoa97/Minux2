@@ -383,9 +383,8 @@ impl Service {
                 let status = server.status(client, open, &paths[..length])?;
                 let kind =
                     status.kind | u64::from(status.rights) << 8 | u64::from(status.mode) << 16;
-                // Nobody knows when the others changed.
                 let modified = match status.modified {
-                    0 => 0,
+                    0 => u64::from(status.old_date) * 1000,
                     time => date_at_boot() * 1000 + time,
                 };
                 return Ok(Answer {

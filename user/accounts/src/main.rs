@@ -47,6 +47,8 @@ const LOG: Log = Log(EXTRAS);
 const OWN: Endpoint = Endpoint(EXTRAS + 1);
 const HOMES: Endpoint = Endpoint(EXTRAS + 2);
 const CONTAINERS: Endpoint = Endpoint(EXTRAS + 3);
+/// All pictures for users, and those that they have.
+const PICTURES: [Endpoint; 2] = [Endpoint(EXTRAS + 4), Endpoint(EXTRAS + 5)];
 
 /// How long this waits for init, which could be waiting for this program itself.
 const MOMENT: NonZeroU32 = NonZeroU32::new(100).unwrap();
@@ -73,7 +75,7 @@ fn run() -> Result<core::convert::Infallible, Error> {
     let endpoint = capability(ENDPOINT)?;
     let sessions = Sessions(Endpoint(capability(SESSIONS)?));
     let tpm = capability(TPM).ok().map(|tpm| Tpm(Endpoint(tpm)));
-    let mut disk = Disk::new(OWN, HOMES, CONTAINERS, tpm, space, memory)?;
+    let mut disk = Disk::new(OWN, HOMES, CONTAINERS, PICTURES, tpm, space, memory)?;
     let accounts = match disk.read() {
         Ok(accounts) => Some(accounts),
         Err(why) => {
@@ -110,6 +112,7 @@ fn run() -> Result<core::convert::Infallible, Error> {
         service.here = Some(only.user().name);
         service.untold = true;
     }
+    service.give_pictures();
     service::ready()?;
     loop {
         let request = if service.untold {
@@ -204,6 +207,16 @@ impl Service {
     fn user(&self) -> Option<User> {
         let account = self.accounts.as_ref()?.find(self.here.as_ref()?.as_str());
         account.map(|account| account.user())
+    }
+
+    /// Everyone has one, also those who were there before there were any.
+    fn give_pictures(&mut self) {
+        for account in self.accounts.iter().flat_map(|accounts| accounts.all()) {
+            if let Err(why) = self.disk.give_picture(&account.name, account.number) {
+                let name = &account.name;
+                let _ = LOG.line(format_args!("accounts: no picture for {name}: {why:?}"));
+            }
+        }
     }
 
     fn answer(&mut self, request: &Received) -> Message {
@@ -520,6 +533,9 @@ impl Service {
         if added.is_err() && !has_home {
             let _ = self.remove_home(name, home);
         }
+        if added.is_ok() {
+            self.give_pictures();
+        }
         added.map(|()| recovery)
     }
 
@@ -548,6 +564,7 @@ impl Service {
         self.needs_yes(action)?;
         self.change(|accounts| accounts.remove(&who, name).map(|_| ()))?;
         self.attempts.forget(action.name);
+        self.disk.remove_picture(name);
         match flags & flags::WITH_HOME {
             0 => Ok(()),
             _ => self.remove_home(name, home),
