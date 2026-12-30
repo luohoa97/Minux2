@@ -310,7 +310,10 @@ The test `fish-gpu` checks what the card draws, `weston-gpu` restarts the driver
 - Plasma's shell draws on the CPU, like everything here without `--gpu`.
 - The start menu and the panel start programs through the [launcher](#services), as LXQt's do. Dolphin can use your files. Plasma only gets `~/Desktop`, which it shows, and directories for its own settings in `~/.config/plasma`, `~/.cache/plasma` and `~/.local/plasma`.
 - KWin draws on the CPU too, into memory that the [screen's driver](#the-screen) shows, so its effects that need OpenGL are missing. Only Plasma may place itself at the edge of the screen, and see and control the windows of others. KWin also shows the permission question, in front of everything.
+- Dolphin's *Open Terminal Here* starts the terminal from `/etc/xdg/kdeglobals`, in that folder.
 - Dolphin can hand a file to the program for it, as LXQt's file manager does. But no program here opens files yet, because KDE's editor and viewers are still missing.
+- The desktops share `~/Desktop`. LXQt's icon for your home is a link there, so Plasma opens it in Dolphin without a question, and turns one from an older Minux into a link. Plasma shows the names that links have in them. A `.desktop` file that starts a program keeps its file name, and Plasma asks before it starts it.
+- *Delete* in Plasma and Dolphin moves files of your home to the trash in `~/.local/share/Trash`. Minux has no list of mounted disks, so there is no trash anywhere else.
 - When the mouse is on a window's button in the panel, the picture of that window stays empty: KDE sends it through PipeWire, which isn't here.
 - KDE has its own look here: Breeze, and its fonts, Noto Sans and Hack. The menu is see-through without the blur that belongs behind it, because KWin needs a graphics card for that. We only change what doesn't work on Minux.
 - Plasma's scripting console is locked, because scripts in there could change what Plasma runs.
@@ -452,7 +455,7 @@ A program can play sound if it was handed a capability for that. In the shell, t
 | `/etc` | Settings. The image has the defaults |
 | `/var` | Everything that changes, such as `/var/home`, `/var/log` and `/var/tmp` |
 
-Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment.
+Each [user](#users) has a home in `/var/home`. Programs get the name and the home from `USER` and `HOME` in their environment. The first login makes `Desktop`, `Documents`, `Downloads`, `Music`, `Pictures` and `Videos` in it, and `~/.config/user-dirs.dirs`, which tells programs where they are. If you delete one, it stays away.
 
 No program sees all of that. Init's service list says which directories each one gets, and whether it may read or write there. There is no path that leads out of them. A program can hand on what it has, or less: a single file, for example, or a directory only to read. `user/rt/src/files.rs` has the calls.
 
@@ -512,7 +515,7 @@ The same by hand, for any registry:
 ```sh
 cargo xtask pack kde kde.tar                    # the whole system as a container image
 cargo xtask sign kde.tar ~/system.key --to signed.tar
-skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+skopeo copy --format oci --dest-compress-format gzip docker-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 ### Going back to an older version
@@ -792,7 +795,7 @@ To let others install and update it with [`system`](#updating-from-inside), push
 
 ```sh
 cargo xtask sign example.tar ~/example.key --to signed.tar
-skopeo copy --dest-compress-format gzip oci-archive:signed.tar docker://ghcr.io/you/example
+skopeo copy --format oci --dest-compress-format gzip docker-archive:signed.tar docker://ghcr.io/you/example
 ```
 
 The image has to be public. Sign each new version before you push it.
