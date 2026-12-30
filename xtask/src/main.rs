@@ -2572,7 +2572,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Button(true),
             Button(false),
-            Konsole(133, 139, "> _"),
+            Konsole(133, 135, "> _"),
             Keys("e c h o spc minus n spc h i ret"),
             Konsole(133, 139, "\nhi"),
             // A question covers everything, and takes the keys. Escape is no answer.
@@ -5692,8 +5692,18 @@ fn main() -> ExitCode {
             directory,
             key,
             elsewhere,
-        } => hatpak::publish(&directory, &key, hatpak::elsewhere(&elsewhere).as_ref())
-            .map(|path| println!("{}", path.display())),
+            prepared,
+        } => hatpak::publish(
+            &directory,
+            &key,
+            hatpak::elsewhere(&elsewhere).as_ref(),
+            prepared.as_deref(),
+        )
+        .map(|path| println!("{}", path.display())),
+        Task::Prepare {
+            directory,
+            prepared,
+        } => hatpak::prepare(&directory, &prepared),
         Task::Gtk => gtk::build(),
         Task::Prebuilt { what } => match what {
             Prebuilt::Name { group } => prebuilt::group(&group)
