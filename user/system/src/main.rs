@@ -56,17 +56,20 @@ fn main(_: usize) -> u64 {
         use_network(Endpoint(grant));
     }
     let output = results;
-    let words = start::page().arguments().skip(1).map(CStr::to_bytes);
+    let words = || start::page().arguments().skip(1).map(CStr::to_bytes);
+    // Without a command, it says which ones there are.
+    let help = words().next().is_none().then_some(&b"--help"[..]);
+    let words = words().chain(help);
     commands::run(words, &mut results, &mut problems, |system: System| {
         let mut command = Command {
             service: Service::new()?,
             results: output,
         };
         match system.action {
-            None | Some(SystemAction::Status) => command.status(),
-            Some(SystemAction::Update) => command.update(),
-            Some(SystemAction::Rollback) => command.roll_back(),
-            Some(SystemAction::Switch { image, yes }) => command.switch(image, yes),
+            SystemAction::Status => command.status(),
+            SystemAction::Update => command.update(),
+            SystemAction::Rollback => command.roll_back(),
+            SystemAction::Switch { image, yes } => command.switch(image, yes),
         }
     })
 }

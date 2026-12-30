@@ -1,0 +1,44 @@
+#!/bin/bash
+# Signs an image of a system and pushes it to GitHub's registry. Only
+# .github/workflows/image.yml runs this.
+#
+# Usage: publish-image.sh FILE.tar OWNER NAME
+set -euo pipefail
+
+file=$1
+owner=$2
+name=$3
+image=ghcr.io/$owner/$name
+# How many versions stay.
+keep=15
+
+if [ -z "$KEY" ]; then
+    echo "::warning::There is no secret SYSTEM_KEY in the environment prebuilt, so no image gets published."
+    exit
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export REGISTRY_AUTH_FILE=$work/login
+(umask 077 && printf '%s\n' "$KEY" >"$work/key")
+unset KEY
+cargo xtask sign "$file" "$work/key" --to "$work/signed.tar"
+rm "$work/key"
+
+skopeo login ghcr.io --username "$owner" --password-stdin <<<"$GH_TOKEN"
+# First under the name of its commit. Whoever sees `latest` can count on the rest.
+skopeo copy --retry-times 3 --dest-compress-format gzip "oci-archive:$work/signed.tar" "docker://$image:$COMMIT"
+skopeo copy --retry-times 3 "docker://$image:$COMMIT" "docker://$image:latest"
+echo "Published $image:$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+# A new package is private until its owner changes that.
+if ! REGISTRY_AUTH_FILE=$work/nobody skopeo inspect --raw "docker://$image:latest" >/dev/null 2>&1; then
+    echo "::warning::Nobody can get $image yet. Make it public: https://github.com/users/$owner/packages/container/$name/settings"
+fi
+
+old=$(gh api --paginate "users/$owner/packages/container/$name/versions?per_page=100" \
+    --jq '.[] | "\(.created_at) \(.id)"' | sort -r | tail -n +$((keep + 1)) | cut -d' ' -f2) || old=
+for id in $old; do
+    gh api -X DELETE "users/$owner/packages/container/$name/versions/$id" ||
+        echo "::warning::Can't delete the old version $id of $image."
+done

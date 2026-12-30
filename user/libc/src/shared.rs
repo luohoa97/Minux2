@@ -100,6 +100,10 @@ impl Memory {
         }
     }
 
+    pub fn start(&self) -> *mut u8 {
+        self.start.get()
+    }
+
     pub fn size(&self) -> usize {
         self.size.get()
     }
