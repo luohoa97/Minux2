@@ -165,7 +165,13 @@ impl Command {
             }
             HatpakAction::Show { icon: true, file } => self.show_icon(file),
             HatpakAction::Show { icon: false, file } => self.show(file),
-            HatpakAction::Update { names } => self.update(names.as_slice()),
+            HatpakAction::Update { user, tidy, names } => {
+                if *tidy {
+                    self.store.tidy()?;
+                }
+                let whom = if *user { For::Me } else { For::Unsaid };
+                self.update(names.as_slice(), whom)
+            }
             HatpakAction::Remove {
                 names,
                 user,
@@ -441,8 +447,7 @@ impl Command {
                     title: url,
                 })?;
             }
-            self.store
-                .install(package, &unpacked, self.everyone.is_none())?;
+            self.store.install(package, &unpacked)?;
             Ok(true)
         })();
         if !matches!(result, Ok(true)) {
@@ -646,10 +651,10 @@ impl Command {
         Ok(fetched)
     }
 
-    fn update(&self, names: &[&str]) -> Result<bool> {
+    fn update(&self, names: &[&str], whom: For) -> Result<bool> {
         self.store.clean_up()?;
         let installed = self.store.names()?;
-        let everyone = self.everyone.as_ref();
+        let everyone = self.everyone.as_ref().filter(|_| whom != For::Me);
         let theirs = everyone.map_or_else(Vec::new, Everyone::names);
         if let Some(unknown) = names.iter().find(|name| {
             let mut all = installed.iter().chain(&theirs);
@@ -691,7 +696,7 @@ impl Command {
             is_complete &= worked;
             updates += usize::from(!text.is_empty());
         }
-        if is_complete && updates == 0 && everyone.is_some() {
+        if is_complete && updates == 0 && self.everyone.is_some() {
             self.say("There is nothing new\n");
         }
         Ok(is_complete)

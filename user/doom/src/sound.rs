@@ -36,7 +36,7 @@ fn connect() -> Option<[Sound; 2]> {
     let (space, memory) = (capability(SPACE).ok()?, capability(MEMORY).ok()?);
     let news = Notification(make(memory, kind::NOTIFICATION).ok()?);
     let connect = |buffer| {
-        // SAFETY: nothing else uses the addresses, and `minux_sound_start` stops calling
+        // SAFETY: nothing else uses the addresses, and `doom_sound_start` stops calling
         // this once it worked.
         unsafe { Sound::connect(may_play, (news, 1), space, memory, buffer) }.ok()
     };
@@ -50,7 +50,7 @@ fn sound() -> &'static mut Option<[Sound; 2]> {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn minux_sound_start() -> c_int {
+extern "C" fn doom_sound_start() -> c_int {
     if sound().is_none() {
         *sound() = connect();
     }
@@ -58,7 +58,7 @@ extern "C" fn minux_sound_start() -> c_int {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn minux_sound_room(kind: c_int) -> c_int {
+extern "C" fn doom_sound_room(kind: c_int) -> c_int {
     let kind = kind as usize;
     let waiting = sound().as_mut().map(|sounds| sounds[kind].waiting());
     match waiting {
@@ -70,7 +70,7 @@ extern "C" fn minux_sound_room(kind: c_int) -> c_int {
 
 /// Takes back what waits, except for the next `keep` samples. Returns how many that were.
 #[unsafe(no_mangle)]
-extern "C" fn minux_sound_take_back(kind: c_int, keep: c_int) -> c_int {
+extern "C" fn doom_sound_take_back(kind: c_int, keep: c_int) -> c_int {
     let taken = sound()
         .as_mut()
         .map(|sounds| sounds[kind as usize].take_back(keep as usize));
@@ -83,7 +83,7 @@ extern "C" fn minux_sound_take_back(kind: c_int, keep: c_int) -> c_int {
 /// # Safety
 /// There must be as many samples as `count` says.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn minux_sound_play(kind: c_int, samples: *const [c_short; 2], count: c_int) {
+unsafe extern "C" fn doom_sound_play(kind: c_int, samples: *const [c_short; 2], count: c_int) {
     // SAFETY: the caller promises that.
     let samples = unsafe { slice::from_raw_parts(samples, count as usize) };
     if let Some(sounds) = sound() {

@@ -222,13 +222,17 @@ impl Store {
         Ok(())
     }
 
-    /// Removes what nobody needs any more. Only for a service that starts, because nobody else
-    /// writes there, and most programs of the last user are gone. A program of this one can
-    /// still run from the version before, if the service crashed.
-    pub fn tidy(&self) -> Result<()> {
+    /// Only for the service when it starts, because nobody else writes there.
+    pub fn start(&self) -> Result<()> {
         make_directory(&format!("{}/{HAD}", self.root))?;
         remove_all(&format!("{}/{UNFINISHED}", self.root))?;
         make_directory(&format!("{}/{UNFINISHED}", self.root))?;
+        self.tidy()
+    }
+
+    /// Removes versions that nobody needs any more, except for the one before the newest. Only for
+    /// the start of a session, because a program can run for days, and go on reading its files.
+    pub fn tidy(&self) -> Result<()> {
         let versions = list(&format!("{}/{VERSIONS}", self.root))?;
         for (files, _) in &versions {
             let Some((name, number)) = number_of(files) else {
@@ -236,8 +240,10 @@ impl Store {
             };
             let newer = versions.iter().filter_map(|(files, _)| number_of(files));
             let newer = newer.filter(|(other, newer)| *other == name && *newer > number);
-            if newer.count() > 1 || !exists(&self.program(name)) {
-                remove_all(&format!("{}/{VERSIONS}/{files}", self.root))?;
+            let path = format!("{}/{VERSIONS}/{files}", self.root);
+            // Another command may be about to install a recent one.
+            if (newer.count() > 1 || !exists(&self.program(name))) && !is_recent(&path) {
+                remove_all(&path)?;
             }
         }
         Ok(())
@@ -313,9 +319,8 @@ impl Store {
     }
 
     /// Puts it in its place. From one moment to the next, the new version is there, or the old
-    /// one still is.
-    /// `keeps` leaves all old versions there, for [`tidy`](Self::tidy).
-    pub fn install(&self, package: &Package, unpacked: &Unpacked, keeps: bool) -> Result<()> {
+    /// one still is. Old versions stay for programs that run, until [`tidy`](Self::tidy).
+    pub fn install(&self, package: &Package, unpacked: &Unpacked) -> Result<()> {
         let about = unpacked.about();
         let name = about.name;
         let new = Installed {
@@ -325,16 +330,15 @@ impl Store {
             key: package.key,
             repository: about.repository,
         };
-        let old = self.read(name)?;
-        let old = old.as_deref().and_then(|text| Installed::parse(name, text));
-        // The old one can still run, and may want to read more. So it stays until the next
-        // update.
-        if !keeps {
-            self.remove_versions(name, old.map(|old| old.files()).as_deref())?;
-        }
         let files = format!("{}/{VERSIONS}/{}", self.root, new.files());
-        if keeps && exists(&files) {
-            // From an update that was stopped right before its last step.
+        if exists(&files) {
+            let now = self.read(name)?;
+            let now = now.as_deref().and_then(|text| Installed::parse(name, text));
+            if now.is_some_and(|now| now.key == new.key && now.number >= new.number) {
+                // Another command did the same in the meantime.
+                return self.forget(unpacked);
+            }
+            // From one that was stopped right before its last step.
             remove_all(&files)?;
         }
         move_to(&unpacked.directory, &files)?;
@@ -351,16 +355,15 @@ impl Store {
         remove(&self.menu_entry(name))?;
         remove(&self.icon(name))?;
         self.list_types()?;
-        self.remove_versions(name, None)
+        self.remove_versions(name)
     }
 
-    /// Removes all versions of a program except for one.
-    fn remove_versions(&self, name: &str, except: Option<&str>) -> Result<()> {
+    fn remove_versions(&self, name: &str) -> Result<()> {
         let place = format!("{}/{VERSIONS}", self.root);
         for (files, _) in list(&place)? {
             // A name can have dashes too, but the number has none.
             let is_own = files.rsplit_once('-').is_some_and(|(own, _)| own == name);
-            if is_own && Some(&*files) != except {
+            if is_own {
                 remove_all(&format!("{place}/{files}"))?;
             }
         }
