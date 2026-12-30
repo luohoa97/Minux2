@@ -234,6 +234,8 @@ struct Test {
     cores: usize,
     /// Whether `--cores` doesn't change that.
     fixed_cores: bool,
+    /// Whether it uses this computer's CPU, if QEMU can. Only for [`SPEED`].
+    fast: bool,
     /// Whether it has as much memory as with `cargo xtask run`.
     as_run: bool,
     /// Whether the computer starts again when it's told to. Otherwise QEMU ends.
@@ -314,6 +316,7 @@ impl Test {
         gpu: Gpu::None,
         cores: 1,
         fixed_cores: false,
+        fast: false,
         as_run: false,
         doom: false,
         slow: false,
@@ -6182,6 +6185,7 @@ fn main() -> ExitCode {
             .and_then(|()| toolchain::make())
             .map(|path| println!("{}", path.display())),
         Task::Test { name } => test(&name, cores),
+        Task::Speed => speed(),
         Task::Verify => verify(),
         Task::Completions => cli::completions(&mut std::io::stdout()),
     };
@@ -7239,6 +7243,9 @@ fn boot_test(
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
+    if test.fast && can_use_kvm() {
+        qemu.args(["-accel", "kvm", "-accel", "tcg"]);
+    }
     let recording = iso.with_extension("wav");
     if !matches!(test.sound, Sound::None) {
         let _ = fs::remove_file(&recording);
@@ -7368,6 +7375,36 @@ const IMAGE: Test = Test {
     ],
     ..Test::AS_RUN
 };
+
+/// What [`speed`] runs.
+const SPEED: Test = Test {
+    name: "speed",
+    options: "exit argument=73",
+    system: true,
+    disk: true,
+    fast: true,
+    slow: true,
+    output: &["init: demo finished: Exited(0)"],
+    ..Test::DEFAULT
+};
+
+/// Measures how fast files are, and says so.
+fn speed() -> Result<()> {
+    build_guest(false, true, &[])?;
+    make_system_disk(true)?;
+    if !can_use_kvm() {
+        println!("This computer's KVM isn't available, so these numbers say little.");
+    }
+    let iso = image(SPEED.name, &SPEED, None)?;
+    run_test(&SPEED, &iso, SPEED.cores, None)?;
+    let log = fs::read(iso.with_extension("log"))?;
+    for line in String::from_utf8_lossy(&log).lines() {
+        if let Some(line) = line.strip_prefix("speed: ") {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
 
 /// Boots the image of a whole desktop once. It has to draw its desktop, and nothing may crash.
 fn check_image(file: &Path) -> Result<()> {

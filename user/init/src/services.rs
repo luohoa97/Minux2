@@ -2388,6 +2388,27 @@ pub const WITH_VERSIONS: &[Service] = &[
     },
 ];
 
+/// Measures how fast both disks are.
+pub const WITH_SPEED: &[Service] = &[
+    NAME_SERVER,
+    DISK_DRIVER,
+    SECOND_DISK_DRIVER,
+    FILE_SERVICE_ON_DISKS,
+    Service {
+        argument: 24,
+        frames: 320,
+        uses: USES_FILES,
+        extras: &[
+            Extra::Log,
+            Extra::OwnSpace,
+            Extra::Memory(64),
+            Extra::Directory("/usr", rights::READ),
+            Extra::Directory("/var/tmp", READ_WRITE),
+        ],
+        ..DEMO_CLIENT
+    },
+];
+
 /// Something on the disk with `/usr` is damaged.
 pub const WITH_DAMAGE: &[Service] = &[
     NAME_SERVER,
