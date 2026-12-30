@@ -1645,7 +1645,7 @@ fn programs_cannot_fill_the_disk() {
 #[test]
 fn programs_cannot_have_all_files() {
     let disk = new_disk();
-    let (mut s, a) = start_downloads(&disk, 1000);
+    let (mut s, a) = start_downloads(&disk, 3000);
     let make = |s: &mut TestServer, i| {
         let file = s.open(0, a, format!("{i}").as_bytes(), NEW, 0)?;
         s.close(0, file)
@@ -1653,10 +1653,10 @@ fn programs_cannot_have_all_files() {
     for i in 0..downloads::MAX_FILES {
         make(&mut s, i).unwrap();
     }
-    assert_eq!(make(&mut s, 1000), Err(NoSpace));
+    assert_eq!(make(&mut s, downloads::MAX_FILES), Err(NoSpace));
     assert_eq!(s.make_directory(0, a, b"d", 0), Err(NoSpace));
     s.remove(0, a, b"7", node::FILE, 0).unwrap();
-    make(&mut s, 1000).unwrap();
+    make(&mut s, downloads::MAX_FILES).unwrap();
     s.make("home/me/Programs/b/one", "1");
 }
 
