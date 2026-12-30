@@ -5574,6 +5574,21 @@ const TESTS: &[Test] = &[
         disk: true,
         ..Test::DEFAULT
     },
+    // Programs don't even try to write to a disk that says it's full.
+    Test {
+        name: "free-space",
+        options: HEADLESS_OPTIONS,
+        steps: &[
+            Attach,
+            Serial("~\x1b[m\x1b[m> "),
+            Type("test (stat -f -c %a .) -gt 1000; and echo (math 40 + 2) is room\r"),
+            Serial("42 is room\r\n"),
+            Type("test (stat -f -c %b /etc) = (stat -f -c %b ~); and echo (math 40 + 3) is it\r"),
+            Serial("43 is it\r\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     // If this fails, change `user/init/weston.services` in the same way as init's list.
     Test {
         name: "default-services",
