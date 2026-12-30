@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -185,6 +186,24 @@ enter(void)
 	start(CHECKS);
 }
 
+/* What to say after a password that didn't count or was wrong. The text is for when
+ * there is no wait. If the password still didn't count, the TPM is locked. */
+static const char *
+wait_message(const char *without)
+{
+	static char text[64];
+	int seconds = login_wait(screen.user);
+
+	if (seconds <= 0)
+		return without;
+	if (seconds <= 60)
+		snprintf(text, sizeof text, "Too many wrong passwords. Wait %d seconds", seconds);
+	else
+		snprintf(text, sizeof text, "Too many wrong passwords. Wait %d minutes",
+			 (seconds + 59) / 60);
+	return text;
+}
+
 /* The next step of what is going on. */
 static void
 tick(struct toytimer *timer)
@@ -205,11 +224,11 @@ tick(struct toytimer *timer)
 			start(LEAVES);
 			break;
 		case LOGIN_WRONG:
-			screen.message = "Wrong password";
+			screen.message = wait_message("Wrong password");
 			start(SHAKES);
 			break;
 		case LOGIN_TOO_OFTEN:
-			screen.message = "Too many wrong passwords. Wait a moment";
+			screen.message = wait_message("The TPM is locked. Wait 10 minutes, or type the recovery key");
 			start(WAITS);
 			break;
 		case LOGIN_NEEDS_RECOVERY:

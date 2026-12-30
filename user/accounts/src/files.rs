@@ -1,13 +1,13 @@
 //! The file with the list of users, their homes, and their pictures.
 
 use abi::Error;
-use accounts_core::Accounts;
+use accounts_core::{Accounts, Attempts};
 use alloc::{format, string::String, vec, vec::Vec};
 use homes::{BLOCKS, Cost, ENDING, Help, Keeper, Key, Problem, SECRET, SIZE, Secret, file};
 use rt::{
     Endpoint,
     accounts::{FIRST_NUMBER, Recovery},
-    date_at_boot,
+    clock, date_at_boot,
     files::{BUFFER_SIZE, Failure, Files, MAX_NAME, Open, entry, flags},
     tpm::{self, Tpm},
 };
@@ -21,6 +21,9 @@ const _: () = assert!(BUFFER.is_multiple_of(BUFFER_SIZE as u64));
 const LIST: &[u8] = b"users";
 /// The next list until it's whole.
 const NEW: &[u8] = b"users.new";
+/// How many wrong passwords there were, and the next version of that until it's whole.
+const WRONG: &[u8] = b"wrong";
+const NEW_WRONG: &[u8] = b"wrong.new";
 /// A picture that isn't whole yet. No user can have this name.
 const UNFINISHED: &[u8] = b".new";
 /// The file can't be any longer.
@@ -117,23 +120,53 @@ impl Disk {
     /// A system without a list has one user. A list that can't be read isn't the same:
     /// then nobody may get in without a password.
     pub fn read(&mut self) -> Result<Accounts, Unreadable> {
-        let list = match self.files.open(self.own, LIST, flags::READ) {
-            Err(Failure::NotFound) => return Ok(Accounts::first()),
-            result => result.map_err(Unreadable::Failed)?,
+        let Some(bytes) = self.whole(LIST).map_err(Unreadable::Failed)? else {
+            return Ok(Accounts::first());
         };
-        let mut bytes = vec![0; MAX_LIST];
-        let length = self.files.read(list, 0, &mut bytes);
-        let _ = self.files.close(list);
-        bytes.truncate(length.map_err(Unreadable::Failed)?);
         let text = String::from_utf8(bytes).map_err(|_| Unreadable::Damaged(1))?;
         Accounts::read(&text).map_err(|problem| Unreadable::Damaged(problem.0))
     }
 
-    /// Replaces the list as a whole, so that there is always an old or a new one.
     pub fn write(&mut self, accounts: &Accounts) -> Result<(), Failure> {
-        let text = accounts.write();
+        self.replace(LIST, NEW, &accounts.write())
+    }
+
+    /// The wrong passwords from before the start. Returns nothing if the file can't be read.
+    pub fn read_wrong(&mut self) -> Option<Attempts> {
+        let bytes = self.whole(WRONG).ok()?.unwrap_or_default();
+        Attempts::read(str::from_utf8(&bytes).ok()?, clock())
+    }
+
+    /// When this returns, not even a power cut undoes it.
+    pub fn write_wrong(&mut self, attempts: &Attempts) -> Result<(), Failure> {
+        let text = attempts.write();
+        if !text.is_empty() {
+            return self.replace(WRONG, NEW_WRONG, &text);
+        }
+        // This also works if the disk is full.
+        match self.files.remove_file(self.own, WRONG) {
+            Err(Failure::NotFound) => Ok(()),
+            result => result.and_then(|_| self.files.save(self.own)),
+        }
+    }
+
+    /// What is in a file next to the list. Returns nothing if there is no such file.
+    fn whole(&mut self, name: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        let file = match self.files.open(self.own, name, flags::READ) {
+            Err(Failure::NotFound) => return Ok(None),
+            result => result?,
+        };
+        let mut bytes = vec![0; MAX_LIST];
+        let length = self.files.read(file, 0, &mut bytes);
+        let _ = self.files.close(file);
+        bytes.truncate(length?);
+        Ok(Some(bytes))
+    }
+
+    /// Replaces a file as a whole, so that there is always an old or a new one.
+    fn replace(&mut self, name: &[u8], new_name: &[u8], text: &str) -> Result<(), Failure> {
         let how = flags::WRITE | flags::CREATE | flags::TRUNCATE;
-        let new = self.files.open(self.own, NEW, how)?;
+        let new = self.files.open(self.own, new_name, how)?;
         let written = self.files.write(new, 0, text.as_bytes());
         let saved = self.files.save(new);
         self.files.close(new)?;
@@ -141,7 +174,7 @@ impl Disk {
         if written?.0 != text.len() {
             return Err(Failure::NoSpace);
         }
-        self.files.rename((self.own, NEW), (self.own, LIST))?;
+        self.files.rename((self.own, new_name), (self.own, name))?;
         self.files.save(self.own)
     }
 
@@ -279,6 +312,20 @@ impl Disk {
             let chip = chip.as_mut().filter(|_| may_ask_tpm);
             homes::unlock(&mut file, password, chip.map(|chip| chip as _))
         })
+    }
+
+    /// How many wrong passwords the TPM counted, and how many are too many.
+    pub fn tpm_count(&self) -> Option<[u64; 2]> {
+        self.chip.as_ref()?.0.wrong_answers().ok()
+    }
+
+    /// Whether an encrypted home needs the TPM. One from before there was a TPM doesn't, until
+    /// its password changes.
+    pub fn needs_tpm(&mut self, name: &str) -> bool {
+        let needs = self.with_container(&container(name), flags::READ, |mut file, _| {
+            homes::has_keeper(&mut file)
+        });
+        needs.unwrap_or(false)
     }
 
     /// Wraps the same key with another password. The files stay as they are. From then on, the

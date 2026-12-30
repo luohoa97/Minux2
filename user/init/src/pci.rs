@@ -24,6 +24,8 @@ const MEMORY: u32 = 1 << 1;
 /// Whether the device may use memory by itself.
 const BUS_MASTER: u32 = 1 << 2;
 const NO_INTERRUPTS: u32 = 1 << 10;
+/// The number that virtio gives to graphics cards.
+const GRAPHICS_CARD: u16 = 16;
 /// Whether there is a list of capabilities, in the status after the command.
 const HAS_CAPABILITIES: u32 = 1 << 20;
 
@@ -41,6 +43,7 @@ const TRIES: u32 = 1000;
 #[derive(Clone, Copy)]
 pub struct Found {
     slot: u32,
+    kind: u16,
     pub location: Location,
     /// The interrupt line that the firmware chose, if there is one.
     pub line: Option<u16>,
@@ -81,6 +84,7 @@ pub fn find(kind: u16, mut skip: u8) -> Result<Option<Found>, Error> {
             let line = read(slot, INTERRUPT)? as u8;
             let found = Found {
                 slot,
+                kind,
                 location,
                 line: (1..16).contains(&line).then_some(line.into()),
             };
@@ -171,6 +175,25 @@ fn base(slot: u32, bar: u8) -> Result<Option<u64>, Error> {
 }
 
 impl Found {
+    /// Whether to leave this device to the reset of the whole computer, and only [`mute`] it
+    /// before that.
+    ///
+    /// When a CPU resets a card that draws in 3D, QEMU uses OpenGL from the thread of that CPU,
+    /// but its window belongs to another one. That one can lose OpenGL then, and QEMU crashes
+    /// the next time that a driver starts. The reset of the whole computer uses the right
+    /// thread. Seen with QEMU 11.1, and windows from GTK and SDL.
+    ///
+    /// [`mute`]: Self::mute
+    pub fn waits_for_restart(&self) -> bool {
+        self.kind == GRAPHICS_CARD
+    }
+
+    /// Keeps the device from using memory or taking commands, without a reset. It can still
+    /// finish what it's in the middle of.
+    pub fn mute(&self) -> Result<(), Error> {
+        command(self.slot, MEMORY | NO_INTERRUPTS)
+    }
+
     /// Makes the device let go of all memory, and keeps it from using any. Returns
     /// whether that worked. If not, the memory of its driver must never be used again.
     pub fn stop(&self) -> Result<bool, Error> {

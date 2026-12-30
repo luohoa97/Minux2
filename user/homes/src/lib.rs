@@ -31,7 +31,7 @@ use ext2::{Block, Broken, Disk, Ext2, Label, Room, Slot};
 use luks::{BLOCK, Contents};
 pub use luks::{
     CONTENTS, Cost, Failure, Help, KEY, Keeper, Key, Problem, Random, SECRET, Secret, Storage,
-    change_password, destroy, unlock,
+    change_password, destroy, has_keeper, unlock,
 };
 
 /// Where containers are, each called like its user with [`ENDING`] behind it.

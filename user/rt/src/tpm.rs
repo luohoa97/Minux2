@@ -1,7 +1,7 @@
 //! How the service for accounts talks to the driver of the TPM. See `user/tpm/core` for what the
 //! chip does.
 //!
-//! There are three things to ask for: to keep a secret, to get it back, and to forget it. An
+//! The main things to ask for are: to keep a secret, to get it back, and to forget it. An
 //! answer and a secret have 32 bytes each, so they come in calls of their own before that. The
 //! driver forgets both after the call that they are for.
 
@@ -25,6 +25,8 @@ pub const GET: u64 = 4;
 pub const FORGET: u64 = 5;
 /// Only says whether there is a TPM.
 pub const IS_THERE: u64 = 6;
+/// Returns how many wrong answers the chip counted, and how many are too many.
+pub const WRONG: u64 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u64)]
@@ -91,6 +93,11 @@ impl Tpm {
             Err(Answer::NoTpm) => Ok(false),
             Err(problem) => Err(problem),
         }
+    }
+
+    pub fn wrong_answers(self) -> Result<[u64; 2], Answer> {
+        let [counted, most, ..] = self.ask(WRONG, [0; 4])?;
+        Ok([counted, most])
     }
 
     pub fn keep(self, answer: &[u8; 32], secret: &[u8; 32]) -> Result<u32, Answer> {

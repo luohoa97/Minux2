@@ -28,7 +28,7 @@ use rt::{
         ADD, Action, Answer, CHECK, CONFIRM, ENTER, FOR_USER, FORGET, HERE, HOME, HOME_KEY, LIST,
         LOG_OUT, LOGIN_SCREEN, LOGS_OUT, Listed, MAX_PASSWORD, MAY_CHANGE_PROGRAMS, NEW, Name,
         PART, PIECE, PROGRAMS, PROMPT, REMOVE, Recovery, SAID_YES, SESSION, SET_PASSWORD, Sessions,
-        TO_LOG_OUT, User, flags, piece,
+        TO_LOG_OUT, TPM_COUNT, User, WAIT, flags, piece,
     },
     clock,
     object::{copy, delete},
@@ -86,6 +86,12 @@ fn run() -> Result<core::convert::Infallible, Error> {
             None
         }
     };
+    // Without the counts, everyone gets their first tries again. Letting nobody in instead
+    // would lock out the user because of a broken file.
+    let attempts = disk.read_wrong().unwrap_or_else(|| {
+        let _ = LOG.line(format_args!("accounts: can't read the wrong passwords"));
+        Attempts::default()
+    });
     // Someone is there already if this program crashed.
     let here = loop {
         match sessions.who(MOMENT) {
@@ -100,7 +106,7 @@ fn run() -> Result<core::convert::Infallible, Error> {
         key: None,
         checked: None,
         confirmed: None,
-        attempts: Attempts::default(),
+        attempts,
         password: Password::default(),
         new: Password::default(),
         untold: false,
@@ -245,6 +251,22 @@ impl Service {
         }
         match message.label & 0xffff {
             LIST => return self.list(message.words[0]),
+            TPM_COUNT => {
+                return match self.disk.tpm_count() {
+                    Some([counted, most]) => Message {
+                        label: Answer::Done as u64,
+                        words: [counted, most, 0, 0],
+                    },
+                    None => only(Answer::Unknown),
+                };
+            }
+            WAIT => {
+                let left = self.attempts.left(Name::from_words(message.words), clock());
+                return Message {
+                    label: Answer::Done as u64,
+                    words: [left.div_ceil(1000), 0, 0, 0],
+                };
+            }
             PIECE => {
                 let mut bytes = [0; 32];
                 let to = match message.label & NEW {
@@ -329,7 +351,7 @@ impl Service {
         }
     }
 
-    fn list(&self, place: u64) -> Message {
+    fn list(&mut self, place: u64) -> Message {
         let mut all = self.accounts.iter().flat_map(|accounts| accounts.all());
         let Some(account) = all.nth(place as usize) else {
             return only(Answer::Unknown);
@@ -340,6 +362,10 @@ impl Service {
             (flags::MANAGES, account.manages),
             (flags::HAS_PASSWORD, account.has_password()),
             (flags::ENCRYPTED, account.is_encrypted()),
+            (
+                flags::HAS_TPM,
+                account.is_encrypted() && self.disk.needs_tpm(&account.name),
+            ),
             (flags::IS_HERE, self.here == Some(user.name)),
         ] {
             flags |= if is { flag } else { 0 };
@@ -360,9 +386,7 @@ impl Service {
     fn is_user(&mut self, name: Name, password: &Password) -> Result<Option<Box<Key>>, Answer> {
         let accounts = self.accounts.as_ref().ok_or(Answer::Unknown)?;
         let account = accounts.find(name.as_str()).ok_or(Answer::Unknown)?;
-        if !self.attempts.may_try(name, clock()) {
-            return Err(Answer::TooOften);
-        }
+        self.may_try(name)?;
         let key = if account.is_encrypted() {
             let key = self.disk.unlock(name.as_str(), &password.0);
             key.map(|key| Some(Box::new(key)))
@@ -374,19 +398,49 @@ impl Service {
         self.count(name, key)
     }
 
+    fn may_try(&self, name: Name) -> Result<(), Answer> {
+        if self.attempts.may_try(name, clock()) {
+            return Ok(());
+        }
+        let _ = LOG.line(format_args!(
+            "accounts: {} has to wait, because of too many wrong passwords",
+            name.as_str()
+        ));
+        Err(Answer::TooOften)
+    }
+
+    /// If this fails, the counts still hold until the computer restarts.
+    fn save_attempts(&mut self) {
+        if let Err(why) = self.disk.write_wrong(&self.attempts) {
+            let _ = LOG.line(format_args!(
+                "accounts: can't save the wrong passwords: {why:?}"
+            ));
+        }
+    }
+
+    fn forget_attempts(&mut self, name: Name) {
+        // Most logins have nothing to forget, and then don't wait for the disk.
+        if self.attempts.forget(name) {
+            self.save_attempts();
+        }
+    }
+
     /// Remembers a wrong password for the limit, and says so in the log.
     fn count<T>(&mut self, name: Name, tried: Result<T, Problem>) -> Result<T, Answer> {
         match tried {
             Ok(right) => {
-                self.attempts.forget(name);
+                self.forget_attempts(name);
                 Ok(right)
             }
             Err(Problem::WrongPassword) => {
+                // On the disk before anyone can see that it was wrong. Otherwise, switching the
+                // computer off at that moment would give the try back.
+                self.attempts.was_wrong(name, clock());
+                self.save_attempts();
                 let _ = LOG.line(format_args!(
                     "accounts: wrong password for {}",
                     name.as_str()
                 ));
-                self.attempts.was_wrong(name, clock());
                 Err(Answer::WrongPassword)
             }
             Err(Problem::TooOften) => {
@@ -505,10 +559,7 @@ impl Service {
         if is_encrypted {
             // The list says nothing about this password.
             let changed = self.disk.change_password(&who, &old.0, &new.0);
-            return changed.map_err(|problem| match problem {
-                Problem::TooOften => Answer::TooOften,
-                problem => not_saved("change the password", problem),
-            });
+            return changed.map_err(|problem| not_changed("change the password", problem));
         }
         let hash = hash(new)?;
         // This home was there before anyone chose a password, and stays as it is.
@@ -546,9 +597,7 @@ impl Service {
         let mut recovery = None;
         if is_encrypted {
             // Whoever takes it over must know the password.
-            if !self.attempts.may_try(Name::new(name), clock()) {
-                return Err(Answer::TooOften);
-            }
+            self.may_try(Name::new(name))?;
             let opened = self.disk.unlock(name, &password.0).map(|_key| ());
             self.count(Name::new(name), opened)?;
         } else if !has_home {
@@ -559,7 +608,7 @@ impl Service {
                     Err(_) => Err(Problem::Broken),
                 },
             };
-            recovery = made.map_err(|problem| not_saved("make a home", problem))?;
+            recovery = made.map_err(|problem| not_changed("make a home", problem))?;
         }
         let manages = flags & flags::MANAGES != 0;
         let added = self.change(|accounts| accounts.add(&who, name, manages, home, hash));
@@ -597,12 +646,20 @@ impl Service {
         };
         self.needs_yes(action)?;
         self.change(|accounts| accounts.remove(&who, name).map(|_| ()))?;
-        self.attempts.forget(who_goes);
+        self.forget_attempts(who_goes);
         self.disk.remove_picture(name);
         match flags & flags::WITH_HOME {
             0 => Ok(()),
             _ => self.remove_home(name, home),
         }
+    }
+}
+
+/// The same as `not_saved`, unless it was the TPM that refused.
+fn not_changed(what: &str, problem: Problem) -> Answer {
+    match (not_saved(what, problem), problem) {
+        (_, Problem::TooOften) => Answer::TooOften,
+        (answer, _) => answer,
     }
 }
 
