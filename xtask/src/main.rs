@@ -1507,6 +1507,8 @@ const TESTS: &[Test] = &[
             ),
             Reset,
             Log("accounts: wrong password for bob\r\nMinux "),
+            // Once, QEMU took no picture here, probably because the graphics card started again.
+            Pause(8000),
             Pixel(520, 460, 0x40_78_e8),
             Keys("right"),
             Pixel(655, 303, 0xcc_6b_3d),
