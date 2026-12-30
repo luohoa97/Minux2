@@ -1,6 +1,10 @@
 # Nobody can have Plasma run scripts over the bus: they could change any of its settings.
 [KDE Action Restrictions][$i]
 plasma-desktop/scripting_console=false
+# Only one user can be logged in at a time, so there is nothing to switch to.
+action/start_new_session=false
+# "Get New" would download themes from KDE's store. Nothing here that has them has the internet.
+ghns=false
 
 [General]
 TerminalApplication=konsole

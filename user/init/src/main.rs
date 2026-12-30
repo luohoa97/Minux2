@@ -48,6 +48,8 @@ const _: () = assert!(MAX_SERVICES == list::MAX && service_list::MAX_NAME == lis
 const _: () = assert!(service_list::MAX_USES == rt::names::MAX);
 /// How often a service may crash before init leaves it stopped.
 const MAX_RESTARTS: u32 = 3;
+/// If it ran for this long, in milliseconds, those before don't count any more.
+const FORGIVEN_AFTER: u64 = 60_000;
 /// How long the login screen waits between two starts after that, in milliseconds. Init never
 /// gives up on it, because without it nobody could use the computer any more.
 const LOGIN_RETRY_AFTER: u64 = 5000;
@@ -769,7 +771,7 @@ impl Init {
     /// Whether a service may run with whoever is logged in now.
     fn may_run(&self, i: usize) -> bool {
         match self.services[i].when {
-            When::Always => true,
+            When::Always | When::WithUser => true,
             When::LoggedIn if self.home_service() == Some(i) => self.is_home_encrypted(),
             When::LoggedIn => self.user.is_some(),
             When::LoggedOut => self.user.is_none(),
@@ -778,6 +780,13 @@ impl Init {
 
     fn is_home_encrypted(&self) -> bool {
         self.user.is_some_and(|user| user.is_encrypted)
+    }
+
+    /// Whether the accounts service runs, if there is one.
+    fn knows_user(&self) -> bool {
+        let mut services = self.services.iter().zip(&self.running);
+        let accounts = services.find(|(s, _)| s.extras.contains(&Extra::Sessions));
+        accounts.is_none_or(|(_, running)| running.is_some_and(|r| r.state == State::Ready))
     }
 
     /// The one that has a user's encrypted home.
@@ -799,7 +808,16 @@ impl Init {
         self.user = Some(user);
         self.lost_home = false;
         log!("init: {} is logged in", user.name.as_str());
-        self.end_those_that_may_not_run()
+        self.end_those_that_may_not_run()?;
+        for (i, service) in self.services.iter().enumerate() {
+            if service.when == When::WithUser
+                && matches!(self.running(i).state, State::Starting | State::Ready)
+            {
+                self.end(i, Next::Restart, format_args!("a user logged in"))?;
+                self.end_users(i, true, false)?;
+            }
+        }
+        Ok(())
     }
 
     /// Ends all that works for the user, and all that could remember something of theirs.
@@ -980,7 +998,9 @@ impl Init {
             let paused = service.when == When::LoggedOut
                 && running.restarts > MAX_RESTARTS
                 && clock() - running.started < LOGIN_RETRY_AFTER;
-            let ready = waits && names_ready && uses_ready && home_ready && !paused;
+            // It says at once who is there, if nobody has to log in.
+            let user_known = service.when != When::WithUser || self.knows_user();
+            let ready = waits && user_known && names_ready && uses_ready && home_ready && !paused;
             if ready && let Err(error) = self.start(i) {
                 // The others may still be of use.
                 log!("init: {} can't start: {error:?}", service.name);
@@ -1026,18 +1046,21 @@ impl Init {
         let mut fits = page.argument(service.name);
         fits = fits.and(page.capability(shell::NAMES, rt::service::NAMES.0));
         for (name, value) in service.environment {
-            // Only those are short.
-            if value.split(':').any(|part| part.starts_with("~/")) {
+            let is_in_home = value.split(':').any(|part| part.starts_with("~/"));
+            if !is_in_home {
+                fits = fits.and(page.variable(name, value));
+            } else if self.user.is_some() {
+                // Only those are short.
                 let value = full_paths(self.user, value).map_err(|_| Full);
                 fits = fits.and(value.and_then(|value| page.variable(name, value.as_str())));
-            } else {
-                fits = fits.and(page.variable(name, value));
             }
         }
         if self.lost_home && service.when == When::LoggedOut {
             fits = fits.and(page.variable(accounts::LOST_HOME, "1"));
         }
-        let user = self.user.filter(|_| service.when == When::LoggedIn);
+        let user = self
+            .user
+            .filter(|_| matches!(service.when, When::LoggedIn | When::WithUser));
         if let Some(user) = &user {
             let home = full_path(self.user, "~");
             let mut number = Text::EMPTY;
@@ -1093,6 +1116,9 @@ impl Init {
         let mut result = Ok(());
         for (extra, place) in service.extras.iter().zip(&mut grants) {
             let (role, root) = match extra {
+                Extra::Directory(path, _) if in_home(path).is_some() && self.user.is_none() => {
+                    continue;
+                }
                 Extra::Directory(..) => (FILES, files::ROOT),
                 Extra::Network(_) => (NETWORK, network::ROOT),
                 Extra::Pool => (MEMORY, pool::ROOT),
@@ -1540,6 +1566,9 @@ impl Init {
         let service = &self.services[i];
         let keep = service.keep;
         let running = self.running(i);
+        if clock() - running.started >= FORGIVEN_AFTER {
+            running.restarts = 0;
+        }
         let next = match keep {
             Keep::Once | Keep::WhenAsked => Next::Stop,
             // Someone left the shell or closed the terminal. That's no crash.

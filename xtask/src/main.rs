@@ -27,7 +27,7 @@ mod versions;
 mod zone;
 
 use clap::Parser;
-use cli::{Cli, Mode, Prebuilt, Task, What};
+use cli::{Cli, Desktop, Mode, Prebuilt, Task, What};
 use disk::Entry;
 use distro::Distro;
 use network::Wire;
@@ -1279,7 +1279,8 @@ const TESTS: &[Test] = &[
         steps: &[
             Attach,
             Serial("me\x1b[m@"),
-            Type("system; system update; echo a $status\r"),
+            Type("system; system status; system update; echo a $status\r"),
+            Serial("Usage: system "),
             Serial("Minux zero: runs now\r\n"),
             Serial("Name an image once: system switch"),
             Serial("a 1\r\n"),
@@ -1293,7 +1294,7 @@ const TESTS: &[Test] = &[
             Type("system switch -y example.com/changed/old:0; echo d $status\r"),
             Serial("it's damaged, or someone changed it\r\n"),
             Serial("d 1\r\n"),
-            Type("system switch example.com/test/old:0; system | cat; echo e $status\r"),
+            Type("system switch example.com/test/old:0; system status | cat; echo e $status\r"),
             Serial("This image is signed with the key "),
             Serial("Trust it? [y/N] "),
             Type("\r"),
@@ -1305,7 +1306,7 @@ const TESTS: &[Test] = &[
             ),
             Type("y\r"),
             Serial("Minux one is installed. To start it: reboot\r\n"),
-            Type("system | cat; echo f; reboot\r"),
+            Type("system status | cat; echo f; reboot\r"),
             Serial(concat!(
                 "Minux one 10: starts next\r\n    example.com/test/system:latest\r\n",
                 "Minux zero: runs now, but not after a restart\r\n",
@@ -1314,7 +1315,7 @@ const TESTS: &[Test] = &[
             SerialAfter("f\r\n", "Welcome to fish"),
             SerialAfter("Welcome to fish", "me\x1b[m@"),
             // The new one. Now the disk knows whom to trust.
-            Type("cat /usr/lib/os-release; system | cat; system update\r"),
+            Type("cat /usr/lib/os-release; system status | cat; system update\r"),
             Serial("PRETTY_NAME=\"Minux one\"\r\n"),
             Serial("Minux one 10: runs now\r\n"),
             Serial("There is nothing new\r\n"),
@@ -1325,7 +1326,7 @@ const TESTS: &[Test] = &[
             Type("curl -s https://example.com/publish; system update; echo i $status\r"),
             Serial("Minux two is installed. To start it: reboot\r\n"),
             Serial("i 0\r\n"),
-            Type("system rollback; system | cat; echo j\r"),
+            Type("system rollback; system status | cat; echo j\r"),
             Serial("Minux one 10 starts next. For that: reboot\r\nMinux one 10: runs now\r\n"),
             Serial("j\r\n"),
             Type("system update; echo k; reboot\r"),
@@ -1336,7 +1337,7 @@ const TESTS: &[Test] = &[
             Serial("PRETTY_NAME=\"Minux two\"\r\nMinux one 10 starts next."),
             SerialAfter("went back\r\n", "Welcome to fish"),
             SerialAfter("Welcome to fish", "me\x1b[m@"),
-            Type("echo m; cat /usr/lib/os-release; system | cat\r"),
+            Type("echo m; cat /usr/lib/os-release; system status | cat\r"),
             Serial("m\r\nPRETTY_NAME=\"Minux one\"\r\nMinux one 10: runs now\r\n"),
             SerialAfter("m\r\n", "Minux two 20: installed\r\n"),
             Quit,
@@ -1407,6 +1408,8 @@ const TESTS: &[Test] = &[
             // Without the colors of the shell's own `ls`, which the test can't read.
             Keys("p w d semicolon spc c o m m a n d spc l s spc dot dot ret"),
             Terminal(489, 159, "\n/var/home/bob\nbob\n"),
+            Keys("c l e a r semicolon c o m m a n d spc l s spc minus 1 ret"),
+            Terminal(489, 159, "Desktop\nDocuments\nDownloads\nMusic\nPictures\n"),
             Keys("u s e r spc a d d spc e v e ret"),
             Terminal(489, 159, "New password (empty for none): _"),
             Keys("ret"),
@@ -2558,7 +2561,7 @@ const TESTS: &[Test] = &[
             Log("init: launcher is ready"),
             // The panel, and the start menu, which KWin puts above its button.
             Pixel(800, 770, 0xcf_dd_ea),
-            Move(31, 772),
+            Point(31, 772),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xdf_e6_ed),
@@ -2567,14 +2570,16 @@ const TESTS: &[Test] = &[
             // The wallpaper again.
             Pixel(600, 606, 0x84_b0_da),
             // Dolphin's title bar, which KWin draws, and its list of files.
-            Point(76, 772),
+            Point(139, 772),
             Button(true),
             Button(false),
             Log("launcher: started dolphin"),
             Pixel(330, 110, 0xef_f0_f1),
             Pixel(700, 400, 0xff_ff_ff),
             // The terminal is in the menu, below "System".
-            Move(31, 772),
+            Point(31, 772),
+            // The mouse comes from Dolphin's button, whose preview may be about to open.
+            Pause(1000),
             Button(true),
             Button(false),
             Pixel(600, 606, 0xf2_f2_f3),
@@ -2613,6 +2618,12 @@ const TESTS: &[Test] = &[
             Pixel(678, 458, 0x1a_1a_1a),
             Keys("tab ret"),
             Konsole(133, 137, "yes\n"),
+            // System Settings, which opens with its first page.
+            Point(85, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started systemsettings"),
+            Pixel(420, 130, 0x3d_ae_e9),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2660,6 +2671,37 @@ const TESTS: &[Test] = &[
             Pixel(700, 450, 0x23_26_27),
             // The letter "t" of "onetwo", which is half from this file.
             Pixel(163, 167, 0xec_ec_ec),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    // Dolphin's "Open Terminal Here", in a directory other than the one where terminals start.
+    Test {
+        name: "kde-terminal",
+        options: WESTON_OPTIONS,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(139, 772),
+            Button(true),
+            Button(false),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // "Desktop" in the places on the left, until it's the current one.
+            Point(315, 249),
+            Button(true),
+            Button(false),
+            Pixel(390, 212, 0xef_f0_f1),
+            Pixel(390, 242, 0xd8_ef_ff),
+            Keys("shift-f4"),
+            Log("launcher: started konsole"),
+            Konsole(133, 137, "> _"),
+            Keys("p w d ret"),
+            Konsole(133, 137, "\n/var/home/me/Desktop\n"),
             Quit,
         ],
         ..Test::AS_RUN
@@ -2786,6 +2828,63 @@ const TESTS: &[Test] = &[
         ..Test::AS_RUN
     },
     Test {
+        name: "kde-hatpak",
+        options: WESTON_OPTIONS,
+        network: Wire::Fake,
+        trusts_fake: true,
+        hatpaks: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(kde::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            // The terminal, in the start menu below "System".
+            Pixel(800, 770, 0xcf_dd_ea),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
+            Point(80, 403),
+            Button(true),
+            Button(false),
+            Pixel(262, 345, 0x3b_42_44),
+            Pause(1000),
+            Point(320, 330),
+            Pause(200),
+            Point(330, 334),
+            Pixel(640, 335, 0xae_d5_eb),
+            Button(true),
+            Button(false),
+            Konsole(133, 137, "> _"),
+            Keys(
+                "h a t p a k spc i n s t a l l spc minus y spc h t t p s shift-semicolon slash slash e x a m p l e dot c o m slash p r o g r a m s slash j u m p minus 1 dot h a t p a k ret",
+            ),
+            Konsole(133, 137, "Installed jump 1. Type jump to start it"),
+            // Plasma looks for new programs every few seconds.
+            Pause(5000),
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xd0_d1_d2),
+            // It's the only game, so without it "Internet" would be here.
+            Point(73, 369),
+            Button(true),
+            Button(false),
+            // What says that it's new.
+            Pixel(640, 285, 0xc7_e3_d4),
+            Pause(1000),
+            Point(320, 280),
+            Pause(200),
+            Point(330, 286),
+            Pause(500),
+            Button(true),
+            Button(false),
+            Log("launcher: started jump"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
         // SDDM's login screen, with a wrong password and the right one.
         name: "kde-login",
         options: WESTON_OPTIONS,
@@ -2799,12 +2898,20 @@ const TESTS: &[Test] = &[
         ],
         steps: &[
             Log("init: launcher is ready"),
-            // The terminal, in the start menu below "System".
             Pixel(800, 770, 0xcf_dd_ea),
-            Move(31, 772),
+            // The start menu lets the colors behind it through, so Dolphin goes there first, as
+            // in the test above.
+            Point(76, 772),
             Button(true),
             Button(false),
-            Pixel(600, 606, 0xf2_f2_f3),
+            Log("launcher: started dolphin"),
+            Pixel(330, 110, 0xef_f0_f1),
+            Pixel(700, 400, 0xff_ff_ff),
+            // The terminal, below "System".
+            Point(31, 772),
+            Button(true),
+            Button(false),
+            Pixel(600, 606, 0xdf_e6_ed),
             Point(80, 403),
             Button(true),
             Button(false),
@@ -2813,7 +2920,7 @@ const TESTS: &[Test] = &[
             Point(320, 330),
             Pause(200),
             Point(330, 334),
-            Pixel(640, 335, 0xbb_dd_ef),
+            Pixel(640, 335, 0xae_d5_eb),
             Button(true),
             Button(false),
             Konsole(133, 137, "> _"),
@@ -2822,9 +2929,18 @@ const TESTS: &[Test] = &[
             Keys("h i 1 ret"),
             Konsole(133, 137, "The same again: _"),
             Keys("h i 1 ret"),
-            Konsole(133, 137, "The same again:\n  @minux  > _"),
+            // Its prompt has the only one.
+            Konsole(133, 137, "The same again:\n"),
+            Konsole(133, 137, "> _"),
             Keys("l o g o u t ret"),
             Log("GREETER: Adding view"),
+            Pixel(700, 476, 0xff_ff_ff),
+            // A larger window: the wallpaper has to fill it too.
+            Resize(1920, 1080),
+            Size(1920, 1080),
+            Pixel(1900, 1060, 0x45_6d_8e),
+            Resize(1280, 800),
+            Size(1280, 800),
             // Where the password goes.
             Pixel(700, 476, 0xff_ff_ff),
             Pause(2000),
@@ -5782,25 +5898,26 @@ fn main() -> ExitCode {
             what,
             gpu,
             no_build,
+            installed,
         } => {
             if no_build {
                 prebuilt::use_last();
             }
             match what {
-                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+                what if installed => run_installed(&what, (cores, gpu)),
                 What::Mode(Mode::Qt) => run_qt((cores, gpu)),
                 What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
                     run_desktop(&mode, (cores, gpu))
                 }
+                What::Mode(mode) => run(&mode, (cores, gpu)),
                 What::Image(file) => run_distro(&file, (cores, gpu)),
             }
         }
         Task::Base => base(),
+        Task::Pack {
+            desktop: Desktop::Kde,
+            file,
+        } => pack_desktop(&Mode::Kde, &file).map(|()| println!("{}", file.display())),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
         }
@@ -5811,9 +5928,11 @@ fn main() -> ExitCode {
             );
             println!("{} goes into the image.", public.display());
         }),
-        Task::Sign { file, key } => {
-            sign_distro(&file, &key).map(|path| println!("{}", path.display()))
+        Task::Sign { file, key, to } => match to {
+            Some(to) => sign_image(&file, &key, &to).map(|()| to),
+            None => sign_distro(&file, &key),
         }
+        .map(|path| println!("{}", path.display())),
         Task::Hatpak { directory, key } => {
             hatpak::pack(&directory, &key).map(|path| println!("{}", path.display()))
         }
@@ -5905,12 +6024,16 @@ fn normal_image(name: &str, options: &str) -> Result<(PathBuf, usize)> {
     build_guest(options == BLOOD_OPTIONS, doom, own)?;
     let title = format!("Minux from {}", now()?);
     let system = system(own, usr(doom)?, None)?;
-    install(name, new_version(options, system, &title)?, "")
+    install(name, new_version(options, system, &title)?.from_here(), "")
 }
 
 /// The date and time in the person's own time zone, which only this command knows.
 fn now() -> Result<String> {
-    let date = Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output()?;
+    date("+%Y-%m-%d %H:%M:%S")
+}
+
+fn date(format: &str) -> Result<String> {
+    let date = Command::new("date").arg(format).output()?;
     Ok(str::from_utf8(&date.stdout)?.trim().to_owned())
 }
 
@@ -5999,7 +6122,15 @@ fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
     if distro.key != Some(signed::public_key(&private)) {
         println!("The image has another public key. After this version, only that one counts.");
     }
-    let title = format!("{} from {}", distro.name(), now()?);
+    let path = signature_path(file);
+    fs::write(&path, sign_version(distro, &private)?)?;
+    Ok(path)
+}
+
+/// The signature for a version, which gets a title with the time from now.
+fn sign_version(distro: Distro, private: &[u8; 32]) -> Result<String> {
+    // Others may be in another time zone.
+    let title = format!("{} from {} {}", distro.name(), now()?, date("+%Z")?);
     let options = system_image::distro::mode_options(&distro.mode)?;
     // Later ones have higher numbers.
     let number = now_number()?;
@@ -6009,11 +6140,25 @@ fn sign_distro(file: &Path, key: &Path) -> Result<PathBuf> {
         hash: new_version(options, distro, &title)?.hash,
     };
     let text = statement
-        .sign(&private)
+        .sign(private)
         .ok_or("the name has several lines")?;
-    let path = signature_path(file);
-    fs::write(&path, text)?;
-    Ok(path)
+    Ok(text)
+}
+
+/// Writes a signed image that a registry can have: the signature is inside, and so is the
+/// public key, in place of any that was there.
+fn sign_image(file: &Path, key: &Path, to: &Path) -> Result<()> {
+    let private = keys::read_private(key)?;
+    let mut tree = oci::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let public = format!("{}\n", signed::to_hex(&signed::public_key(&private)));
+    let node = |text: String| oci::Node::File(text.into());
+    tree.insert("usr/lib/minux/key".to_owned(), node(public));
+    let signature = "usr/lib/minux/signature";
+    tree.remove(signature);
+    let text = sign_version(distro::from_tree(&tree)?, &private)?;
+    let last = [(signature.to_owned(), node(text))].into();
+    let layers = [oci::layer(&tree)?, oci::layer(&last)?];
+    oci::write(to, "localhost/signed:latest", &layers)
 }
 
 fn distro_name(file: &Path) -> Result<&str> {
@@ -6033,7 +6178,8 @@ fn can_open_windows() -> bool {
     cfg!(not(target_os = "linux")) || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn run(name: &str, options: &str, hardware: Hardware) -> Result<()> {
+fn run(mode: &Mode, hardware: Hardware) -> Result<()> {
+    let (name, options) = disk_name(mode);
     let (system, versions) = normal_image(name, options)?;
     start(
         &system,
@@ -6046,7 +6192,7 @@ fn run(name: &str, options: &str, hardware: Hardware) -> Result<()> {
 
 /// The desktop with one more program: the one that tests Qt.
 fn run_qt(hardware: Hardware) -> Result<()> {
-    let options = WESTON_OPTIONS;
+    let (name, options) = disk_name(&Mode::Qt);
     let own = own_programs(options);
     build_guest(false, true, own)?;
     let mut usr = usr(true)?;
@@ -6054,7 +6200,8 @@ fn run_qt(hardware: Hardware) -> Result<()> {
     add_program(&mut usr, "qt-test", qt::test_program()?, needs)?;
     let title = format!("Minux with Qt from {}", now()?);
     let system = system(own, usr, None)?;
-    let (system, versions) = install("minux-qt", new_version(options, system, &title)?, "")?;
+    let offer = new_version(options, system, &title)?.from_here();
+    let (system, versions) = install(name, offer, "")?;
     println!("Click the terminal in the panel and type qt-test to open a window from Qt.");
     start(
         &system,
@@ -6067,25 +6214,87 @@ fn run_qt(hardware: Hardware) -> Result<()> {
 
 /// LXQt or KDE in place of Weston, or LXQt with the programs that use GTK 4.
 fn run_desktop(mode: &Mode, hardware: Hardware) -> Result<()> {
+    let system = desktop(mode)?;
+    let title = format!("{} from {}", system.name(), now()?);
+    let offer = new_version(WESTON_OPTIONS, system, &title)?.from_here();
+    let (image, options) = disk_name(mode);
+    let (system, versions) = install(image, offer, "")?;
+    start(
+        &system,
+        versions,
+        options,
+        &root().join("disk.img"),
+        hardware,
+    )
+}
+
+/// What `run` calls the disk with the versions, and the options for the kernel.
+fn disk_name(mode: &Mode) -> (&'static str, &'static str) {
+    match mode {
+        Mode::Weston => ("minux", WESTON_OPTIONS),
+        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
+        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
+        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
+        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
+        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
+        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
+        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
+        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
+        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
+    }
+}
+
+/// Starts what a disk has, without building anything.
+fn run_installed(what: &What, hardware: Hardware) -> Result<()> {
+    let What::Mode(mode) = what else {
+        return Err("--installed doesn't work with the image of a distro. \
+             Without it, a disk that has something newer than the image starts that"
+            .into());
+    };
+    let (name, options) = disk_name(mode);
+    let system = root().join(format!("target/images/{name}.img"));
+    if !system.exists() {
+        return Err("nothing is installed yet. Run this once without --installed".into());
+    }
+    let versions = versions::count(&system)?;
+    let disk = root().join("disk.img");
+    start(&system, versions, options, &disk, hardware)
+}
+
+/// Where GitHub puts the images of KDE, see `.github/workflows/image.yml`.
+const KDE_IMAGE: &str = "ghcr.io/luohoa97/minux-kde:latest";
+
+/// Makes an image of the same system that `run` starts.
+fn pack_desktop(mode: &Mode, file: &Path) -> Result<()> {
+    let tree = desktop(mode)?.into_tree(distro::DEFAULT_SERVICES);
+    oci::write(file, "localhost/minux:latest", &[oci::layer(&tree)?])
+}
+
+/// All of a system with LXQt or KDE.
+fn desktop(mode: &Mode) -> Result<Distro> {
     build_guest(false, true, LXQT)?;
     let mut usr = usr(true)?;
-    let (image, name, services, desktop) = match mode {
-        Mode::Kde => ("minux-kde", "KDE", kde::SERVICES, kde_parts()?),
-        Mode::Gtk => ("minux-gtk", "LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
-        _ => ("minux-lxqt", "LXQt", lxqt::SERVICES, lxqt::parts()?),
+    let (name, services, desktop) = match mode {
+        Mode::Kde => ("KDE", kde::SERVICES, kde_parts()?),
+        Mode::Gtk => ("LXQt and GTK", lxqt::SERVICES, lxqt::parts()?),
+        _ => ("LXQt", lxqt::SERVICES, lxqt::parts()?),
     };
     desktop.add_to_usr(&mut usr)?;
     if matches!(mode, Mode::Gtk) {
         gtk::add_to_usr(&mut usr)?;
     }
-    let title = format!("Minux with {name} from {}", now()?);
+    let release = usr.iter_mut().find(|entry| entry.path == "lib/os-release");
+    if let Some(text) = release.and_then(|entry| entry.contents.as_mut()) {
+        // The last one counts.
+        text.extend(format!("PRETTY_NAME=\"Minux with {name}\"\n").as_bytes());
+    }
     let mut system = system(LXQT, usr, None)?;
     desktop.add_to_system(&mut system)?;
     system.boot.push((SERVICES.to_owned(), services.into()));
-    let offer = new_version(WESTON_OPTIONS, system, &title)?;
-    let (system, versions) = install(image, offer, "")?;
-    let disk = root().join("disk.img");
-    start(&system, versions, WESTON_OPTIONS, &disk, hardware)
+    if matches!(mode, Mode::Kde) {
+        system.image = Some(KDE_IMAGE.to_owned());
+    }
+    Ok(system)
 }
 
 /// Puts a program in `/usr`, with what it needs.
@@ -7941,7 +8150,23 @@ fn entries(source: &Path) -> Result<Vec<Entry>> {
 fn kde_parts() -> Result<lxqt::Parts> {
     let pointers = root().join("target/kde/breeze/cursors/Breeze/Breeze");
     fs::create_dir_all(pointers)?;
-    kde::parts()
+    let mut parts = kde::parts()?;
+    let left_out = prebuilt::left_out();
+    if !left_out.is_empty() {
+        println!(
+            "Without {}, which that build doesn't have yet.",
+            left_out.join(", ")
+        );
+        parts
+            .others
+            .retain(|(name, _)| !left_out.iter().any(|left_out| left_out == name));
+        parts.usr.retain(|entry| {
+            let name = entry.path.strip_prefix("share/needs/");
+            let name = name.and_then(|name| name.strip_suffix(".needs"));
+            name.is_none_or(|name| !left_out.iter().any(|left_out| left_out == name))
+        });
+    }
+    Ok(parts)
 }
 
 /// Adds a version to the disk of this name, or makes the disk. Returns its path and how
