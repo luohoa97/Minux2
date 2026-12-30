@@ -21,6 +21,7 @@ use store::{Store, list};
 
 /// More than fit in a [`crate::server::Grant`] make no sense.
 pub const MAX_NODES: usize = 32768;
+const _: () = assert!(downloads::MAX_FILES <= ext2::INODES / 4);
 
 /// How many bits the number of a node has.
 pub const NUMBER_BITS: u32 = 43;

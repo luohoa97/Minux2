@@ -49,6 +49,7 @@ jobs:
           there=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/prebuilt" --jq '.assets[].name')
           # On a busy day, the newest commit never has its KDE yet. An image that is a few
           # merges old is better than none.
+          echo "newest=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           for commit in $(git rev-list --first-parent --max-count=30 HEAD); do
             git checkout --quiet "$commit"
             name=$(cargo xtask prebuilt name kde | tail -1) || continue
@@ -59,14 +60,30 @@ jobs:
             fi
           done
           echo "::warning::None of the last 30 merges has a finished build of KDE."
-      - name: Boot and pack
+      - name: Pack
         if: steps.find.outputs.commit
         env:
           MINUX_COMPILE: never
+        run: cargo xtask pack kde "$RUNNER_TEMP/image.tar"
+      # Nobody should get one that doesn't start. This doesn't look at what the desktop looks
+      # like: the test `kde` does, in desktops.yml, and that stops no image.
+      - name: Boot
+        if: steps.find.outputs.commit
+        env:
+          NEWEST: ${{ steps.find.outputs.newest }}
         run: |
-          # Nobody should get one that doesn't start.
-          cargo xtask test =kde
-          cargo xtask pack kde "$RUNNER_TEMP/image.tar"
+          # With the newest check, also for an older commit.
+          git checkout --quiet "$NEWEST"
+          cargo xtask check "$RUNNER_TEMP/image.tar"
+      # The picture is the last thing that was on the screen.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: boot
+          path: |
+            target/images/check-image.log
+            target/images/check-image.ppm
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.find.outputs.commit
         with:

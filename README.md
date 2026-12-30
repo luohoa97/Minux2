@@ -503,7 +503,7 @@ The others only change what starts next, so type `reboot` when it suits you. `sy
 
 #### The image of KDE
 
-GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
+GitHub has the whole system with KDE at `ghcr.io/luohoa97/minux-kde`. After each merge into `main`, [a workflow](.github/workflows/image.yml) links it from the [finished build](#finished-builds), boots it once, signs it and pushes it. To pass, it has to draw the desktop, and nothing may crash (`cargo xtask check FILE.tar`). It takes the newest commit that has a finished build of KDE, so after a change to KDE itself, the image is a few merges behind until GitHub has compiled that. So there are two ways to use Minux, on the same disk and with the same files:
 
 - **For every day:** `system update` in Minux, and `cargo xtask run kde --installed` to start it. That builds nothing, and starts what is on the disk.
 - **To try a change before it's merged:** `cargo xtask run kde`. That adds a version from the sources here, which starts next. `system update` goes back to the newest one from GitHub.
@@ -898,7 +898,7 @@ To end programs that run in the background, use `kill %1` with the number that `
 
 `ps`, `top`, `pgrep` and `pkill` are the real ones, and they read `/proc`. There is no such list in Minux, so each of them has a `/proc` of its own, with only the shell that started it, the programs that this shell started, and itself. The shell is number 1. The line `processes` in a needs file asks for that. To see a program doesn't allow to end it: only `pkill` can, because of its line `processes end`, and even that can't end the shell. So `pkill netsurf` ends yours, and never somebody else's.
 
-Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory, and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. With a `.needs` file beside it, it can [ask for more](#permissions), and you decide. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
+Any other program can be started too, such as `./thing` in your own directory, and it doesn't need `chmod +x`. But Minux knows nothing about it, so it gets only the terminal, at most a quarter of the memory (half for a [hatpak](#hatpaks), which you installed), and a [directory of its own](#downloaded-programs): no other files, not even those in its arguments, no network, no windows and no sound. You can still hand it a file with `./thing < file.txt`, or with a pipe. What counts is where a program is, not what it's called, so `./cat` gets nothing from being named like `cat`. With a `.needs` file beside it, it can [ask for more](#permissions), and you decide. The same goes for scripts: whatever program a script names after `#!`, that gets the script itself to read, and no more than any other download.
 
 What you type goes only to the shell, or to the program that the shell put in front. A program that you started with `&` can write in the terminal, but if it reads, it waits until `fg` gives it its turn. No program can type for you: there is no request for that, and terminals don't repeat what a program told them, such as the title of their window.
 
@@ -929,7 +929,7 @@ A program outside `/usr/bin` can save things in one directory, such as `~/Progra
 - A program from a [hatpak](#hatpaks) keeps its directory after an update, because the same key signed it.
 - Any other new version is another file, so it starts with an empty directory. Nobody can tell yet whether it's really by the same people. If you trust it, run it once, and move what the old one saved while the new one is running.
 - For a script, the hash is of the script and of the program after `#!`, if that is a download too.
-- The file service limits each directory to a quarter of the disk and 512 files and directories. What you put there counts too. Several programs together can still fill the disk.
+- The file service limits each directory to a quarter of the disk and 2048 files and directories. What you put there counts too. Several programs together can still fill the disk.
 - This only works in `/var/home/NAME/Programs`. With another `HOME` in the shell, a download gets no directory.
 - If the shell ends before the program does, an empty directory can stay.
 

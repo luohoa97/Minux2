@@ -33,6 +33,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: write
     uses: ./.github/workflows/prebuilt-group.yml
     with:
       group: ${{ matrix.group }}
