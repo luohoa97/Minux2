@@ -16,7 +16,8 @@ int minux_login_user(int number, char *name, size_t size);
 
 /* Whether this is the password of the user. Takes a moment. Returns 0, or -1 with EACCES if it
  * is wrong, and EAGAIN after too many wrong ones, when even the right one doesn't count for a
- * while. */
+ * while. ENOKEY means that the TPM can't open the user's files, so the password has to be the
+ * recovery key. */
 int minux_login_check(const char *name, const char *password);
 
 /* Logs in the user whose password was right. Init ends the calling program then. */

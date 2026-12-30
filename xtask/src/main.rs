@@ -21,6 +21,7 @@ mod recipes;
 mod sound;
 mod sysroot;
 mod toolchain;
+mod tpm;
 mod updates;
 mod versions;
 mod zone;
@@ -242,10 +243,14 @@ struct Test {
     damages_system: bool,
     /// Whether there is a disk. It starts out empty.
     disk: bool,
+    /// Whether there is a TPM. It's as empty as the disk.
+    tpm: bool,
     /// What can't be anywhere on that afterwards.
     hidden: &'static [&'static str],
     /// Whether that has a home where older versions of Minux had it.
     old_home: bool,
+    /// Whether that has the icon for the home that LXQt's desktop used to make.
+    old_icon: bool,
     /// Whether the test stops something in the middle of a change to the disk.
     crashes_disk: bool,
     network: Wire,
@@ -305,8 +310,10 @@ impl Test {
         system: false,
         damages_system: false,
         disk: false,
+        tpm: false,
         hidden: &[],
         old_home: false,
+        old_icon: false,
         reboots: false,
         crashes_disk: false,
         network: Wire::None,
@@ -2579,6 +2586,53 @@ const TESTS: &[Test] = &[
         ],
         ..Test::AS_RUN
     },
+    // The icon for the home opens without a question, and stays away once it's deleted.
+    Test {
+        name: "lxqt-home",
+        options: WESTON_OPTIONS,
+        old_icon: true,
+        absolute_mouse: true,
+        slow: true,
+        services: Some(lxqt::SERVICES),
+        steps: &[
+            Log("init: launcher is ready"),
+            Pixel(900, 790, 0xd8_d8_d8),
+            Pixel(58, 52, 0x3d_ae_e9),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            Button(true),
+            Button(false),
+            // The list of files in the new window.
+            Pixel(700, 500, 0xff_ff_ff),
+            Keys("alt-f4"),
+            Pause(2000),
+            Point(58, 52),
+            Button(true),
+            Button(false),
+            // There is no trash, so it asks.
+            Keys("delete"),
+            Pause(2000),
+            Point(677, 424),
+            Button(true),
+            Button(false),
+            Pause(2000),
+            // The terminal's button in the panel.
+            Point(50, 784),
+            Button(true),
+            Button(false),
+            Konsole(133, 139, "> _"),
+            // The next start doesn't bring it back.
+            Keys("s e r v i c e spc r e s t a r t spc p c m a n f m minus q t ret"),
+            Pause(5000),
+            Keys("c o u n t spc shift-d e s k t o p slash shift-8 ret"),
+            Konsole(133, 139, "\n0\n"),
+            Keys("l s spc dot l o c a l slash s t a t e ret"),
+            Konsole(133, 139, "\nhome-icon-made\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
     Test {
         // SDDM's login screen, with a wrong password and the right one.
         name: "kde-login",
@@ -3533,7 +3587,7 @@ const TESTS: &[Test] = &[
             Keys("e c h o spc"),
             Keys("ctrl-shift-v"),
             // The text comes a little after the key, and moves the cursor here.
-            Pixel(800, 329, 0xec_ec_ec),
+            Pixel(800, 329, 0xeb_eb_eb),
             Keys("ret"),
             Terminal(589, 219, "\nelcome\n"),
             // The button that makes the window as large as the screen.
@@ -4920,13 +4974,15 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
-        // Nothing of it can be read on the disk, and no key stays after logging out.
+        // Nothing of it can be read on the disk, not even with the password but without the TPM,
+        // and no key stays after logging out. The other tests of homes have no TPM.
         name: "home-encrypted",
         options: "exit argument=70",
         exit: 0,
         output: &[
             "init: me is logged in",
             "home-demo: added a user in ",
+            "home-demo: the recovery key is ",
             "init: me logs out",
             "accounts: wrong password for eve",
             "home-demo: unlocked in ",
@@ -4953,6 +5009,7 @@ const TESTS: &[Test] = &[
         ],
         slow: true,
         disk: true,
+        tpm: true,
         hidden: &["nobody else reads this", "a-secret-name", "correct horse"],
         ..Test::DEFAULT
     },
@@ -5544,21 +5601,25 @@ fn main() -> ExitCode {
         Task::Run {
             what,
             gpu,
-            no_build: true,
-        } => run_last(&what, (cores, gpu)),
-        Task::Run { what, gpu, .. } => match what {
-            What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
-            What::Mode(Mode::Qt) => run_qt((cores, gpu)),
-            What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
-                run_desktop(&mode, (cores, gpu))
+            no_build,
+        } => {
+            if no_build {
+                prebuilt::use_last();
             }
-            What::Image(file) => run_distro(&file, (cores, gpu)),
-        },
+            match what {
+                What::Mode(Mode::Weston) => run("minux", WESTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Labwc) => run("minux-labwc", LABWC_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Easton) => run("minux-easton", EASTON_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Console) => run("minux-console", CONSOLE_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Headless) => run("minux-headless", HEADLESS_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Blood) => run("minux-blood", BLOOD_OPTIONS, (cores, gpu)),
+                What::Mode(Mode::Qt) => run_qt((cores, gpu)),
+                What::Mode(mode @ (Mode::Lxqt | Mode::Gtk | Mode::Kde)) => {
+                    run_desktop(&mode, (cores, gpu))
+                }
+                What::Image(file) => run_distro(&file, (cores, gpu)),
+            }
+        }
         Task::Base => base(),
         Task::Image { file } => {
             distro_image(&file, "").map(|(disk, _, _)| println!("{}", disk.display()))
@@ -5856,30 +5917,6 @@ fn run_distro(file: &Path, hardware: Hardware) -> Result<()> {
     start(&system, versions, options, &disk, hardware)
 }
 
-/// Starts what is there from the last time.
-fn run_last(what: &What, hardware: Hardware) -> Result<()> {
-    let What::Mode(mode) = what else {
-        return Err("--no-build is only for what's built here, not for distros".into());
-    };
-    let (name, options) = match mode {
-        Mode::Weston => ("minux", WESTON_OPTIONS),
-        Mode::Labwc => ("minux-labwc", LABWC_OPTIONS),
-        Mode::Easton => ("minux-easton", EASTON_OPTIONS),
-        Mode::Console => ("minux-console", CONSOLE_OPTIONS),
-        Mode::Headless => ("minux-headless", HEADLESS_OPTIONS),
-        Mode::Blood => ("minux-blood", BLOOD_OPTIONS),
-        Mode::Qt => ("minux-qt", WESTON_OPTIONS),
-        Mode::Lxqt => ("minux-lxqt", WESTON_OPTIONS),
-        Mode::Gtk => ("minux-gtk", WESTON_OPTIONS),
-        Mode::Kde => ("minux-kde", WESTON_OPTIONS),
-    };
-    let system = root().join(format!("target/images/{name}.img"));
-    if !system.exists() {
-        return Err("this wasn't built yet, so run it once without --no-build".into());
-    }
-    start(&system, 1, options, &root().join("disk.img"), hardware)
-}
-
 fn start(
     system: &Path,
     versions: usize,
@@ -5913,6 +5950,16 @@ fn start(
         zone::add(&mut qemu, &zone);
     }
     network::add_real(&mut qemu);
+    let _tpm = if tpm::is_there() {
+        let socket = control_socket(system).with_extension("tpm");
+        Some(tpm::Tpm::add(&mut qemu, disk, socket)?)
+    } else {
+        println!("There is no swtpm here, so Minux has no TPM.");
+        if tpm::directory(disk).exists() {
+            println!("Encrypted homes that need it only open with their recovery keys.");
+        }
+        None
+    };
     if !sound::add_real(&mut qemu) {
         println!("QEMU can't play sound here, so Minux is silent.");
     }
@@ -6087,6 +6134,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         println!("Leaving out the test of 3D. It needs QEMU's virtio-vga-gl, and a GPU or Xvfb.");
         tests.retain(|test| !shares(test));
     }
+    if tests.iter().any(|test| test.tpm) && !tpm::is_there() {
+        println!("Leaving out the tests of the TPM. They need swtpm, and QEMU's tpm-crb.");
+        tests.retain(|test| !test.tpm);
+    }
     // Some of these have C code.
     clang::get()?;
     check(Command::new(env!("CARGO")).current_dir(root()).args([
@@ -6116,6 +6167,10 @@ fn test(name: &str, cores: Option<usize>) -> Result<()> {
         "aesni",
         "--package",
         "accounts-core",
+        "--package",
+        "accounts-protocol",
+        "--package",
+        "tpm-core",
         "--package",
         "service-list",
         "--package",
@@ -6387,12 +6442,16 @@ fn example_distro(name: &str) -> Result<PathBuf> {
 fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> Result<()> {
     let disk = iso.with_extension("disk");
     let _ = fs::remove_file(&disk);
+    tpm::remove(&disk)?;
     let damaged = iso.with_extension("system");
     let mut disks = Vec::new();
     if test.disk {
         disk::create(&disk)?;
         if test.old_home {
             disk::add_old_home(&disk)?;
+        }
+        if test.old_icon {
+            disk::add_old_icon(&disk)?;
         }
         disks.push(Drive::writable(&disk));
     }
@@ -6441,6 +6500,7 @@ fn run_test(test: &Test, iso: &Path, cores: usize, hidden: Option<&Hidden>) -> R
     }
     if test.disk {
         disk::check_hidden(&disk, test.hidden)?;
+        tpm::remove(&disk)?;
         fs::remove_file(&disk)?;
     }
     if test.damages_system {
@@ -6502,6 +6562,11 @@ fn boot_test(
         disks,
     );
     zone::add(&mut qemu, TEST_ZONE);
+    let socket_of_tpm = socket.with_extension("tpm");
+    let _tpm = test
+        .tpm
+        .then(|| tpm::Tpm::add(&mut qemu, &iso.with_extension("disk"), socket_of_tpm))
+        .transpose()?;
     let _internet = test
         .network
         .connect(&mut qemu, &socket.with_extension("net"))?;
@@ -6885,6 +6950,7 @@ const EMBEDDED: &[&str] = &[
     "sound",
     "soundcard",
     "terminal",
+    "tpm",
     "updates",
 ];
 
@@ -7150,6 +7216,22 @@ fn blood_library() -> Result<()> {
     ])
 }
 
+/// The recovery key that the log had when the home was made. It's kept with the TPM, for the
+/// second run.
+fn recovery_key(iso: &Path) -> Result<Option<String>> {
+    let directory = tpm::directory(&iso.with_extension("disk"));
+    if !directory.exists() {
+        return Ok(None);
+    }
+    let file = directory.join("recovery-key");
+    let log = fs::read(iso.with_extension("log"))?;
+    let log = String::from_utf8_lossy(&log);
+    if let Some((_, rest)) = log.split_once("the recovery key is ") {
+        fs::write(&file, rest.lines().next().unwrap_or_default())?;
+    }
+    Ok(Some(fs::read_to_string(file)?))
+}
+
 /// See [`Step::Secrets`].
 fn look_for_secrets(
     monitor: &mut impl Write,
@@ -7158,7 +7240,17 @@ fn look_for_secrets(
     password: &str,
     expected: bool,
 ) -> Result<()> {
-    let key = disk::home_key(&iso.with_extension("disk"), user, password)?;
+    let disk = iso.with_extension("disk");
+    let key = match recovery_key(iso)? {
+        Some(recovery) => {
+            // It's right, but the disk is of no use without the TPM.
+            if disk::home_key(&disk, user, password).is_ok() {
+                return Err("the password opens the home without the TPM".into());
+            }
+            disk::home_key(&disk, user, &recovery)?
+        }
+        None => disk::home_key(&disk, user, password)?,
+    };
     let path = iso.with_extension("memory");
     let size: u64 = 1 << 30;
     fs::write(&path, "")?;

@@ -3,13 +3,15 @@
 use abi::Error;
 use accounts_core::Accounts;
 use alloc::{format, string::String, vec, vec::Vec};
-use homes::{Cost, ENDING, Key, Problem, SIZE, file};
+use homes::{Cost, ENDING, Help, Keeper, Key, Problem, SECRET, SIZE, Secret, file};
 use rt::{
     Endpoint,
-    accounts::FIRST_NUMBER,
+    accounts::{FIRST_NUMBER, Recovery},
     date_at_boot,
     files::{BUFFER_SIZE, Failure, Files, MAX_NAME, Open, entry, flags},
+    tpm::{self, Tpm},
 };
+use zeroize::Zeroizing;
 
 /// Where the buffer goes that this shares with the file service. Nothing else in this
 /// program uses these addresses, as `minux_libc` has its own.
@@ -35,7 +37,40 @@ pub struct Disk {
     /// The pictures to choose from, and the one of each user, by name. A system without a
     /// desktop has neither.
     pictures: Option<(Open, Open)>,
+    /// The way to the driver of the TPM, which can also say that there is none.
+    chip: Option<Chip>,
 }
+
+/// Has a part of the keys for encrypted homes.
+struct Chip(Tpm);
+
+fn refused(answer: tpm::Answer) -> Problem {
+    match answer {
+        tpm::Answer::Wrong => Problem::WrongPassword,
+        tpm::Answer::LockedOut => Problem::TooOften,
+        tpm::Answer::NoTpm | tpm::Answer::Missing => Problem::NoKeeper,
+        tpm::Answer::Done | tpm::Answer::Failed => Problem::Broken,
+    }
+}
+
+impl Keeper for Chip {
+    fn keep(&mut self, answer: &Secret, secret: &Secret) -> Result<u32, Problem> {
+        self.0.keep(answer, secret).map_err(refused)
+    }
+
+    fn get(&mut self, place: u32, answer: &Secret) -> Result<Secret, Problem> {
+        let mut secret = Secret::new([0; SECRET]);
+        self.0.get(place, answer, &mut secret).map_err(refused)?;
+        Ok(secret)
+    }
+
+    fn forget(&mut self, place: u32) -> Result<(), Problem> {
+        self.0.forget(place).map_err(refused)
+    }
+}
+
+/// How a recovery key is as a password.
+type RecoveryText = Zeroizing<[u8; Recovery::LENGTH]>;
 
 #[derive(Debug)]
 pub enum Unreadable {
@@ -51,6 +86,7 @@ impl Disk {
         homes: Endpoint,
         containers: Endpoint,
         pictures: [Endpoint; 2],
+        tpm: Option<Tpm>,
         space: u64,
         memory: u64,
     ) -> Result<Self, Error> {
@@ -67,7 +103,15 @@ impl Disk {
             homes,
             containers,
             pictures,
+            chip: tpm.map(Chip),
         })
+    }
+
+    /// Whether this computer has a TPM. If nobody knows, that's an error, and not a reason to
+    /// do without.
+    fn has_tpm(&self) -> Result<bool, Problem> {
+        let there = self.chip.as_ref().map(|chip| chip.0.is_there());
+        there.unwrap_or(Ok(false)).map_err(refused)
     }
 
     /// A system without a list has one user. A list that can't be read isn't the same:
@@ -173,14 +217,24 @@ impl Disk {
         !matches!(status, Err(Failure::NotFound))
     }
 
-    /// Makes an encrypted home. It gets its name last, so there is never half of one.
-    pub fn make_container(&mut self, name: &str, password: &[u8]) -> Result<(), Problem> {
+    /// Makes an encrypted home. It gets its name last, so there is never half of one. If there
+    /// is a TPM, the home needs that, and also has a recovery key.
+    pub fn make_container(
+        &mut self,
+        name: &str,
+        password: &[u8],
+    ) -> Result<Option<Recovery>, Problem> {
+        let has_tpm = self.has_tpm()?;
+        let recovery = new_recovery()?;
+        let text = RecoveryText::new(recovery.text());
         let new = container(name) + ".new";
         let how = flags::READ | flags::WRITE | flags::CREATE | flags::TRUNCATE;
-        let made = self.with_container(&new, how, |mut file| {
+        let made = self.with_container(&new, how, |mut file, chip| {
             file.files.resize(file.open, SIZE).map_err(failed)?;
             let time = date_at_boot().try_into().unwrap_or(u32::MAX);
-            homes::create(&mut file, password, Cost::NORMAL, time, &mut file::random)
+            let help = help(chip, has_tpm, &text[..]);
+            let random = &mut file::random;
+            homes::create(&mut file, password, Cost::NORMAL, help, time, random)
         });
         let made = made.and_then(|_key| {
             let (from, to) = (new.as_bytes(), container(name));
@@ -192,23 +246,54 @@ impl Disk {
         if made.is_err() {
             let _ = self.files.remove_file(self.containers, new.as_bytes());
         }
-        made
+        made.map(|()| has_tpm.then_some(recovery))
     }
 
-    /// The key for an encrypted home. This takes a moment and 64 MB of memory.
+    /// The key for an encrypted home. This takes a moment and 64 MB of memory. The password can
+    /// also be the recovery key.
     pub fn unlock(&mut self, name: &str, password: &[u8]) -> Result<Key, Problem> {
+        if let Some(text) = recovery_in(password)
+            && let Ok(key) = self.unlock_with(name, &text[..], false)
+        {
+            return Ok(key);
+        }
+        self.unlock_with(name, password, true)
+    }
+
+    fn unlock_with(
+        &mut self,
+        name: &str,
+        password: &[u8],
+        may_ask_tpm: bool,
+    ) -> Result<Key, Problem> {
         let how = flags::READ | flags::WRITE;
-        self.with_container(&container(name), how, |mut file| {
-            homes::unlock(&mut file, password)
+        self.with_container(&container(name), how, |mut file, chip| {
+            let chip = chip.as_mut().filter(|_| may_ask_tpm);
+            homes::unlock(&mut file, password, chip.map(|chip| chip as _))
         })
     }
 
-    /// Wraps the same key with another password. The files stay as they are.
-    pub fn change_password(&mut self, name: &str, old: &[u8], new: &[u8]) -> Result<(), Problem> {
+    /// Wraps the same key with another password. The files stay as they are. From then on, the
+    /// home needs the TPM if there is one, and gets a recovery key if it has none.
+    pub fn change_password(
+        &mut self,
+        name: &str,
+        old: &[u8],
+        new: &[u8],
+    ) -> Result<Option<Recovery>, Problem> {
+        let has_tpm = self.has_tpm()?;
+        let recovery = new_recovery()?;
+        let text = RecoveryText::new(recovery.text());
+        let typed = recovery_in(old);
+        let typed = typed.filter(|text| self.unlock_with(name, &text[..], false).is_ok());
+        let old = typed.as_ref().map_or(old, |text| &text[..]);
         let how = flags::READ | flags::WRITE;
-        self.with_container(&container(name), how, |mut file| {
-            homes::change_password(&mut file, old, new, Cost::NORMAL, &mut file::random)
-        })
+        let is_new = self.with_container(&container(name), how, |mut file, chip| {
+            let help = help(chip, has_tpm, &text[..]);
+            let random = &mut file::random;
+            homes::change_password(&mut file, old, new, Cost::NORMAL, help, random)
+        })?;
+        Ok(is_new.then_some(recovery))
     }
 
     /// Destroys the key first, so nobody can read what the disk still has of the files, not even
@@ -216,8 +301,9 @@ impl Disk {
     pub fn remove_container(&mut self, name: &str) -> Result<(), Problem> {
         let path = container(name);
         let how = flags::READ | flags::WRITE;
-        self.with_container(&path, how, |mut file| {
-            homes::destroy(&mut file, &mut file::random)
+        self.with_container(&path, how, |mut file, chip| {
+            let chip = chip.as_mut().map(|chip| chip as _);
+            homes::destroy(&mut file, chip, &mut file::random)
         })?;
         let removed = self.files.remove_file(self.containers, path.as_bytes());
         removed.map_err(failed)
@@ -227,12 +313,12 @@ impl Disk {
         &mut self,
         path: &str,
         how: u64,
-        work: impl FnOnce(file::File<&mut Files>) -> Result<T, Problem>,
+        work: impl FnOnce(file::File<&mut Files>, &mut Option<Chip>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
         let open = self.files.open(self.containers, path.as_bytes(), how);
         let open = open.map_err(failed)?;
         let files = &mut self.files;
-        let result = work(file::File { files, open });
+        let result = work(file::File { files, open }, &mut self.chip);
         self.files.close(open).map_err(failed)?;
         result
     }
@@ -288,6 +374,22 @@ impl Disk {
         self.files.close(open)?;
         result
     }
+}
+
+fn new_recovery() -> Result<Recovery, Problem> {
+    let mut key = [0; 16];
+    file::random(&mut key)?;
+    Ok(Recovery(key))
+}
+
+/// The recovery key that someone typed as a password, if it can be one.
+fn recovery_in(password: &[u8]) -> Option<RecoveryText> {
+    Some(RecoveryText::new(Recovery::read(password)?.text()))
+}
+
+fn help<'a>(chip: &'a mut Option<Chip>, has_tpm: bool, recovery: &'a [u8]) -> Option<Help<'a>> {
+    let keeper = chip.as_mut().filter(|_| has_tpm)?;
+    Some(Help { keeper, recovery })
 }
 
 fn container(name: &str) -> String {

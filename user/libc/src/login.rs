@@ -4,7 +4,7 @@
 //! Nothing here takes the lock, because checking a password takes long, and the program goes
 //! on drawing in another thread.
 
-use crate::{descriptors::fail, files::Failure};
+use crate::{descriptors::fail, files::Failure, posix::set_errno};
 use core::ffi::{CStr, c_char};
 use rt::{
     Endpoint,
@@ -13,6 +13,9 @@ use rt::{
     shell::{ACCOUNTS, POWER},
     start,
 };
+
+/// What the TPM had for the home is gone.
+const ENOKEY: i32 = 126;
 
 fn accounts() -> Result<Accounts, Failure> {
     let handle = start::capability(ACCOUNTS).map_err(|_| Failure::NotPermitted)?;
@@ -69,7 +72,10 @@ unsafe extern "C" fn minux_login_check(name: *const c_char, password: *const c_c
     let ask = || {
         let name = name.to_str().ok().filter(|name| Name::is_fine(name));
         let name = Name::new(name.ok_or(Failure::NotFound)?);
-        check(accounts()?.check(name, password.to_bytes()))
+        match accounts()?.check(name, password.to_bytes()) {
+            Ok(Answer::NeedsRecovery) => Ok(set_errno(ENOKEY)),
+            answer => check(answer),
+        }
     };
     number(ask())
 }

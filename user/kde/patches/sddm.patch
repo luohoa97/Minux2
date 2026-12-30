@@ -317,7 +317,7 @@ index be4f9f0..d8eba97 100644
  
      return app.exec();
 diff --git a/src/greeter/GreeterProxy.cpp b/src/greeter/GreeterProxy.cpp
-index d9a8e68..d819de8 100644
+index d9a8e68..2c28fb1 100644
 --- a/src/greeter/GreeterProxy.cpp
 +++ b/src/greeter/GreeterProxy.cpp
 @@ -20,39 +20,35 @@
@@ -379,7 +379,7 @@ index d9a8e68..d819de8 100644
          delete d;
      }
  
-@@ -60,165 +56,74 @@ namespace SDDM {
+@@ -60,165 +56,76 @@ namespace SDDM {
          return d->hostName;
      }
  
@@ -572,6 +572,8 @@ index d9a8e68..d819de8 100644
 +            Q_EMIT loginFailed();
 +            if (*result == EAGAIN)
 +                Q_EMIT informationMessage(tr("Too many wrong passwords. Try again later."));
++            else if (*result == ENOKEY)
++                Q_EMIT informationMessage(tr("The TPM can't open your files. Type the recovery key as the password."));
 +            else if (*result != EACCES)
 +                qCritical() << "Can't log in:" << qt_error_string(*result);
 +        });

@@ -1,5 +1,7 @@
 /target
 /disk.img
 /disk.img.new
+/disk.tpm
 /disk-*.img
+/disk-*.tpm
 /disk-*.img.new
