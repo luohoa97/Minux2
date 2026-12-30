@@ -761,6 +761,8 @@ Init starts every service, gives each only what its list says, and starts it aga
 | `service` | Shows all services and how they are |
 | `pstree` | The services that run, and the programs that you started from this shell |
 | `service restart NAME` | Ends one and starts it again. After `service restart compositor`, the panel and the terminals come back, but all open windows are gone. Init refuses for the file service and the disk drivers, because files could get lost, and for the memory service, because every program would end with it |
+| `service stop NAME` | Ends one until you start it again or the computer reboots, and says what else stops because it needs that one. `service stop netcard` cuts the internet, for example. Init refuses for the same services as with `restart`, and if no working shell would be left to start it again. On a desktop, that's so for `net`, `sound`, `compositor`, `gpu` and the keyboard |
+| `service start NAME` | Starts one that is stopped, and then all that waited for it. Terminals that ended with it stay closed |
 | `poweroff`, `reboot` | End all programs, write everything to the disk, and only then turn the computer off or restart it |
 
 The computer's power button, or `system_powerdown` in QEMU's monitor, does the same as `poweroff`. Programs get no warning, so save first.
@@ -769,7 +771,7 @@ The drivers of the network card and the sound card can crash or restart alone. T
 
 Each of our own commands explains itself with `--help`. To add an option to one, add a field to its struct in `user/commands/src/lib.rs`. They use [getargs-derive](https://crates.io/crates/getargs-derive), which looks like clap. Clap itself needs Rust's standard library, and would make each of these programs five times as large.
 
-Restarting services and turning the computer off are two capabilities, and only the user's shells have them. Fish passes one on only to a program whose needs file asks for it with a line `restart` or `power`.
+Restarting services, stopping and starting them, and turning the computer off are three capabilities, and only the user's shells and the launcher that starts them have those. Fish passes one on only to a program whose needs file asks for it with a line `restart`, `stop` or `power`.
 
 A [distro](#making-a-distro) can bring its own list, which the bootloader loads with the kernel as a file called `services`. `user/init/list/src/lib.rs` describes the format. Services with a line `user` only run while someone is logged in, and those with `login-screen` only while nobody is. The `frames` of a service have to be enough for the program and its `memory`. `cargo xtask` checks that for our own programs in the lists of this repository, each time it builds them. It replaces the whole list. If it has a mistake, the log says in which line, and init starts only fish on the whole screen, with your files.
 

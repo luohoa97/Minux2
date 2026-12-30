@@ -841,6 +841,50 @@ const TESTS: &[Test] = &[
         ..Test::DEFAULT
     },
     Test {
+        // A stopped service only starts when someone says so.
+        name: "fish-service-stop",
+        options: ONE_SERIAL,
+        network: Wire::Fake,
+        system: true,
+        output: &[
+            "init: netcard finished: someone stopped it",
+            "init: started netcard",
+            "net: the card is back",
+            "init: fish finished: ",
+            "init: all done",
+        ],
+        steps: &[
+            Attach,
+            Serial("me\x1b[m@"),
+            Type("set kept still here; service stop files\r"),
+            Serial("service: files could get lost without it"),
+            Type("service stop memory\r"),
+            Serial("all of them would end"),
+            // Fish has something of that one.
+            Type("service stop net\r"),
+            Serial("service: no working shell would be left to start it again\r\n"),
+            Type("service start netcard\r"),
+            Serial("service: it already runs\r\n"),
+            Type("service stop netcard\r"),
+            Serial("stopping netcard\r\n"),
+            Log("init: netcard finished: someone stopped it"),
+            // Long enough for init to look after all of them a few times.
+            Type("sleep 4; service | command grep netcard\r"),
+            Serial("netcard          stopped\r\n"),
+            Type("service stop netcard; service restart netcard\r"),
+            Serial("service: it isn't running\r\n"),
+            Serial("service: it isn't running\r\n"),
+            Type("service start netcard\r"),
+            Serial("starting netcard\r\n"),
+            Log("net: the card is back"),
+            Type("echo $kept; ping -c 1 example.com\r"),
+            Serial("still here\r\n"),
+            Serial("1 sent, 1 answered\r\n"),
+            Type("exit\r"),
+        ],
+        ..Test::DEFAULT
+    },
+    Test {
         name: "c-network",
         options: "exit argument=34",
         network: Wire::Fake,
@@ -1066,6 +1110,47 @@ const TESTS: &[Test] = &[
             // All of them don't fit in the window.
             Keys("s e r v i c e spc shift-backslash spc h e a d ret"),
             Terminal(489, 159, "\ncompositor       running\n"),
+            Quit,
+        ],
+        ..Test::AS_RUN
+    },
+    Test {
+        // The panel needs the launcher, and the terminal needs neither.
+        name: "service-stop-run",
+        slow: true,
+        options: WESTON_OPTIONS,
+        output: &[
+            "init: panel finished: it needs launcher",
+            "init: launcher finished: someone stopped it",
+            "init: launcher is ready",
+            "init: panel is ready",
+        ],
+        steps: &[
+            Log("init: panel is ready"),
+            Pixel(20, 20, 0x55_55_55),
+            Point(20, 16),
+            Button(true),
+            Button(false),
+            Terminal(489, 159, "> _"),
+            Keys("s e r v i c e spc s t o p spc l a u n c h e r ret"),
+            Terminal(
+                489,
+                159,
+                "stopping launcher\nthese need it, so they stop too: panel\n",
+            ),
+            Log("init: launcher finished"),
+            Keys("s e r v i c e spc s t o p spc g p u ret"),
+            Terminal(
+                489,
+                159,
+                "service: no working shell would be left to start it again",
+            ),
+            Keys("s e r v i c e spc s t a r t spc l a u n c h e r ret"),
+            Log("init: launcher is ready"),
+            Log("init: panel is ready"),
+            // The pointer is still on the button.
+            Point(600, 750),
+            Pixel(20, 20, 0x55_55_55),
             Quit,
         ],
         ..Test::AS_RUN
@@ -5045,6 +5130,7 @@ const TESTS: &[Test] = &[
             Type("service --help\r"),
             Serial("Usage: service [OPTIONS] [COMMAND]\r\n"),
             Serial("  restart  End a service and start it again\r\n"),
+            Serial("  stop     End a service, and all that need it, until you start it again\r\n"),
             Serial("\x1b]133;D;0"),
             Type("poweroff --now\r"),
             Serial("poweroff: unexpected argument '--now' found\r\n"),
@@ -5068,6 +5154,8 @@ const TESTS: &[Test] = &[
             Serial("--manages\tThey may add and remove users, too\r\n"),
             Type("complete -C 'service '; complete -C 'service restart netc'\r"),
             Serial("restart\tEnd a service and start it again\r\n"),
+            Serial("netcard\trunning\r\n"),
+            Type("complete -C 'service stop netc'\r"),
             Serial("netcard\trunning\r\n"),
             Type("complete -C 'ping -'; complete -C 'printenv HOM'; complete -C 'reboot '\r"),
             Serial("-c\tHow often to ask\r\n"),
